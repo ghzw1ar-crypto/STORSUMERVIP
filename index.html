@@ -1612,4 +1612,265 @@ async function createBackup(){
 </script>
 
 </body>
+<script>
+(function () {
+  const style = document.createElement('style');
+  style.textContent = `
+    .st-table-wrap{overflow-x:auto;margin-top:12px}
+    .st-table{width:100%;min-width:560px;border-collapse:collapse;text-align:center;font-size:12px}
+    .st-table th,.st-table td{border:1px solid #555;padding:10px 6px}
+    .st-table th{background:#34302b;color:white}
+    .st-actions{display:grid;gap:9px;margin-top:12px}
+    .st-actions button{padding:13px;border-radius:12px;font-weight:800}
+    .st-print{background:white;color:#111;padding:18px}
+    @media print {
+      @page{size:A4 portrait;margin:12mm}
+    }
+  `;
+  document.head.appendChild(style);
+
+  const inventory = document.getElementById('inventory');
+  const nav = document.querySelector('.bottom');
+  if (!inventory || !nav) return;
+
+  inventory.insertAdjacentHTML('beforeend', `
+    <div class="card">
+      <button class="primary" onclick="openStocktakingSumer()">
+        📋 كشف جرد المخزون
+      </button>
+    </div>
+  `);
+
+  nav.insertAdjacentHTML('beforebegin', `
+    <main id="stocktakingSumer" class="screen hidden" dir="rtl">
+      <div class="bar">
+        <button class="back" onclick="showScreen('inventory')">‹</button>
+        <div class="title">كشف جرد المخزون</div>
+        <span>📋</span>
+      </div>
+      <div class="card">
+        <div class="field">
+          <label>اختر المخزن</label>
+          <select id="stWarehouseSumer" onchange="renderStocktakingSumer()">
+            <option value="all">جميع المخازن</option>
+          </select>
+        </div>
+        <p class="muted" id="stDateSumer"></p>
+        <p>عدد الأصناف: <b id="stCountSumer">0</b></p>
+        <div class="st-actions">
+          <button class="primary" onclick="loadStocktakingSumer()">تحديث الجرد ↻</button>
+          <button style="background:#23834a;color:white" onclick="exportStocktakingSumer()">📊 تنزيل Excel</button>
+          <button style="background:#b94339;color:white" onclick="printStocktakingSumer()">📄 طباعة / PDF</button>
+        </div>
+        <p id="stStatusSumer" class="muted"></p>
+      </div>
+      <div class="card">
+        <h3>مطعم سومر — كشف جرد المخزون</h3>
+        <div id="stEmptySumer" class="empty hidden">لا توجد أصناف مسجلة.</div>
+        <div class="st-table-wrap" id="stTableWrapSumer">
+          <table class="st-table">
+            <thead>
+              <tr>
+                <th>التسلسل</th>
+                <th>رقم الصنف</th>
+                <th>اسم الصنف</th>
+                <th>العدد المتوفر حالياً</th>
+                <th>النوع</th>
+              </tr>
+            </thead>
+            <tbody id="stBodySumer"></tbody>
+          </table>
+        </div>
+      </div>
+    </main>
+  `);
+
+  let rows = [];
+  let originalShowScreen = window.showScreen;
+
+  window.showScreen = function (id) {
+    document.getElementById('stocktakingSumer').classList.add('hidden');
+
+    if (id === 'stocktakingSumer') {
+      ['dashboard','inventory','issue','receive','report','notifications']
+        .forEach(x => document.getElementById(x)?.classList.add('hidden'));
+
+      document.getElementById('stocktakingSumer').classList.remove('hidden');
+      if (typeof stopScanner === 'function') stopScanner();
+      return;
+    }
+
+    if (typeof originalShowScreen === 'function') {
+      originalShowScreen(id);
+    }
+  };
+
+  window.openStocktakingSumer = async function () {
+    if (!roleAllowed('inventory')) {
+      toast('ليس لديك صلاحية كشف الجرد');
+      return;
+    }
+    window.showScreen('stocktakingSumer');
+    await window.loadStocktakingSumer();
+  };
+
+  window.loadStocktakingSumer = async function () {
+    const status = document.getElementById('stStatusSumer');
+    status.textContent = 'جاري جلب بيانات المخزون...';
+
+    try {
+      const [p, s, w] = await Promise.all([
+        api('products?select=id,name,barcode,sku,unit,active&active=eq.true&order=name.asc&limit=5000'),
+        api('stock?select=warehouse_id,product_id,quantity&limit=10000'),
+        api('warehouses?select=id,name&limit=100')
+      ]);
+
+      window.stProductsSumer = p;
+      window.stStockSumer = s;
+
+      const selector = document.getElementById('stWarehouseSumer');
+      const old = selector.value || 'all';
+
+      selector.innerHTML = '<option value="all">جميع المخازن</option>' +
+        w.map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('');
+
+      selector.value = [...selector.options].some(x => x.value === old) ? old : 'all';
+
+      document.getElementById('stDateSumer').textContent =
+        'تاريخ الجرد: ' + new Date().toLocaleString('ar-IQ');
+
+      window.renderStocktakingSumer();
+      status.textContent = 'تم تحديث الجرد بنجاح ✓';
+
+    } catch (e) {
+      status.textContent = 'فشل تحميل الجرد: ' + e.message;
+    }
+  };
+
+  window.renderStocktakingSumer = function () {
+    const warehouse = document.getElementById('stWarehouseSumer').value;
+    rows = (window.stProductsSumer || []).map((p, i) => {
+      const quantity = (window.stStockSumer || [])
+        .filter(s => s.product_id === p.id &&
+          (warehouse === 'all' || s.warehouse_id === warehouse))
+        .reduce((sum, s) => sum + Number(s.quantity || 0), 0);
+
+      return {
+        serial: i + 1,
+        number: p.sku || p.barcode || '—',
+        name: p.name || '',
+        quantity,
+        unit: p.unit || 'وحدة'
+      };
+    });
+
+    document.getElementById('stCountSumer').textContent = num(rows.length);
+    document.getElementById('stEmptySumer').classList.toggle('hidden', rows.length > 0);
+    document.getElementById('stTableWrapSumer').classList.toggle('hidden', rows.length === 0);
+
+    document.getElementById('stBodySumer').innerHTML = rows.map(p => `
+      <tr>
+        <td>${p.serial}</td>
+        <td>${esc(p.number)}</td>
+        <td>${esc(p.name)}</td>
+        <td>${num(p.quantity)}</td>
+        <td>${esc(p.unit)}</td>
+      </tr>
+    `).join('');
+  };
+
+  window.exportStocktakingSumer = function () {
+    if (!rows.length) {
+      toast('لا توجد أصناف للتصدير');
+      return;
+    }
+
+    const xmlEscape = v => String(v ?? '').replace(/[&<>"']/g, c =>
+      ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c])
+    );
+
+    const data = [
+      ['التسلسل','رقم الصنف','اسم الصنف','العدد المتوفر حالياً','النوع'],
+      ...rows.map(p => [p.serial,p.number,p.name,p.quantity,p.unit])
+    ];
+
+    const body = data.map(row =>
+      '<Row>' + row.map((v,i) =>
+        `<Cell><Data ss:Type="${i===0 || i===3 ? 'Number':'String'}">${xmlEscape(v)}</Data></Cell>`
+      ).join('') + '</Row>'
+    ).join('');
+
+    const xml = `<?xml version="1.0"?>
+    <?mso-application progid="Excel.Sheet"?>
+    <Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
+    xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
+    <Worksheet ss:Name="كشف الجرد">
+    <Table>${body}</Table>
+    <WorksheetOptions xmlns="urn:schemas-microsoft-com:office:excel">
+    <DisplayRightToLeft/>
+    </WorksheetOptions>
+    </Worksheet></Workbook>`;
+
+    const blob = new Blob(['\uFEFF',xml], {type:'application/vnd.ms-excel;charset=utf-8'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'كشف-جرد-مطعم-سومر.xls';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  };
+
+  window.printStocktakingSumer = function () {
+    if (!rows.length) {
+      toast('لا توجد أصناف للطباعة');
+      return;
+    }
+
+    const w = window.open('', '_blank');
+    if (!w) {
+      toast('اسمح بفتح نافذة الطباعة');
+      return;
+    }
+
+    const body = rows.map(p => `
+      <tr>
+        <td>${p.serial}</td><td>${esc(p.number)}</td>
+        <td>${esc(p.name)}</td><td>${num(p.quantity)}</td>
+        <td>${esc(p.unit)}</td>
+      </tr>
+    `).join('');
+
+    w.document.write(`
+      <!doctype html><html lang="ar" dir="rtl">
+      <head><meta charset="utf-8"><title>كشف جرد مطعم سومر</title>
+      <style>
+        @page{size:A4 portrait;margin:12mm}
+        body{font-family:Arial,sans-serif;color:#111}
+        h2{text-align:center;margin-bottom:8px}
+        p{text-align:center;font-size:12px}
+        table{width:100%;border-collapse:collapse;font-size:11px}
+        th,td{border:1px solid #555;padding:9px 5px;text-align:center}
+        th{background:#ddd}
+        thead{display:table-header-group}
+        tr{break-inside:avoid}
+      </style></head>
+      <body>
+        <h2>مطعم سومر — كشف جرد المخزون</h2>
+        <p>تاريخ الجرد: ${new Date().toLocaleString('ar-IQ')}</p>
+        <table>
+          <thead><tr>
+            <th>التسلسل</th><th>رقم الصنف</th>
+            <th>اسم الصنف</th><th>العدد المتوفر حالياً</th><th>النوع</th>
+          </tr></thead>
+          <tbody>${body}</tbody>
+        </table>
+      </body></html>
+    `);
+    w.document.close();
+    w.focus();
+    setTimeout(() => w.print(), 400);
+  };
+})();
+</script>
+
 </html>
