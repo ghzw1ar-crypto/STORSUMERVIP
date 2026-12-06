@@ -1,8 +1,9 @@
-const CACHE = 'sumer-rest-pwa-v2';
+const CACHE = 'sumer-rest-pwa-v3';
 
 const SHELL = [
   './',
   './index.html',
+  './inventory-count.html',
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -46,8 +47,10 @@ self.addEventListener('fetch', event => {
 
   if (req.method !== 'GET') return;
 
-  // جلب index.html من الشبكة أولاً
+  // جلب الرئيسية والجرد من الشبكة أولاً
+  const isInventoryCount = url.origin === self.location.origin && url.pathname.endsWith('/inventory-count.html');
   const isAppShell =
+    isInventoryCount ||
     url.pathname.endsWith('/index.html') ||
     url.pathname.endsWith('/STORSUMERVIP/') ||
     url.pathname.endsWith('/STORSUMERVIP');
@@ -64,7 +67,7 @@ self.addEventListener('fetch', event => {
         })
         .catch(() =>
           caches.match(req).then(
-            cached => cached || caches.match('./index.html')
+            cached => cached || caches.match(isInventoryCount ? './inventory-count.html' : './index.html')
           )
         )
     );
