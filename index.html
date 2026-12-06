@@ -1078,9 +1078,10 @@ function stopScanner(){
 }
 function cameraError(error){
   const message=String(error?.message||error);
-  if(/NotAllowed|PermissionDenied|permission denied/i.test(message))return 'اسمح باستخدام الكاميرا من إعدادات الموقع ثم جرّب مرة ثانية.';
-  if(/NotFound|DevicesNotFound/i.test(message))return 'لم يتم العثور على كاميرا متاحة. يمكنك البحث بالاسم أو إدخال الباركود يدويًا.';
-  return 'تعذر تشغيل الكاميرا. تأكد أنها غير مستخدمة في تطبيق آخر ثم أعد المحاولة.';
+  if(/NotAllowed|PermissionDenied|permission denied|SecurityError/i.test(message))return 'اسمح باستخدام الكاميرا من إعدادات الموقع ثم جرّب مرة ثانية.';
+  if(/NotFound|DevicesNotFound|Overconstrained/i.test(message))return 'لم يتم العثور على كاميرا متاحة. يمكنك البحث بالاسم أو إدخال الباركود يدويًا.';
+  if(/NotReadable|TrackStartError/i.test(message))return 'تعذّر الوصول إلى الكاميرا. أغلق التطبيقات التي قد تستخدمها ثم أعد المحاولة.';
+  return 'تعذّر بدء قارئ الباركود. حدّث الصفحة وحاول مرة ثانية.';
 }
 function startScanner(){
   if(!roleAllowed('issue'))return;
@@ -1112,9 +1113,10 @@ function startScanner(){
         finally{reading=false}
       };
       const scanner=cameraScanner;
-      await scanner.start({facingMode:{ideal:'environment'}},{fps:10},onRead,()=>{});
+      await scanner.start({facingMode:'environment'},{fps:10},onRead,()=>{});
       if(generation===cameraGeneration&&!reading)status.textContent='ضع الباركود كاملًا أمام الكاميرا وثبّته لحظة.';
     }catch(error){
+      console.error('Barcode scanner could not start',error);
       region.style.display='none';
       if(generation===cameraGeneration)status.textContent=cameraError(error);
       await releaseCamera();
