@@ -232,6 +232,7 @@ body{min-height:100vh}
 </main>
 
 <main id="inventory" class="screen hidden">
+  <div class="card"><a id="countSessionsLink" class="primary hidden" href="./inventory-count.html" style="display:block;text-align:center;text-decoration:none">📋 جلسات الجرد الفعلي — المسودات والسجل</a></div>
   <div class="bar"><button class="back" onclick="showScreen('dashboard')">‹</button><div class="title">الأصناف بالمخزن</div><span>📦</span></div>
   <div class="search"><input id="inventorySearch" oninput="renderInventory()" placeholder="ابحث باسم الصنف أو الباركود"></div>
   <div id="inventoryList" class="product-list"></div>
@@ -503,6 +504,7 @@ async function fetchRole(user){
 }
 
 function applyRoleUI(){
+  $('countSessionsLink')?.classList.toggle('hidden',!['admin','warehouse'].includes(currentRole));
   const map={
     inventory:'showScreen',
     issue:'showScreen',
@@ -2020,6 +2022,7 @@ async function downloadBeforeRestore(id){
 </script>
 
 </html>
+
 
 
 
