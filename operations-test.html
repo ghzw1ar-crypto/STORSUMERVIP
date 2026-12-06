@@ -28,8 +28,8 @@ dialog::backdrop{background:#000a}dialog label{display:grid;gap:6px;margin:12px 
 
 <div class="card">
 <div class="filters">
-<input id="search" aria-label="بحث في العمليات" placeholder="الصنف، الباركود، المستلم أو القسم" oninput="visibleRows=50;render()">
-<select id="type" onchange="visibleRows=50;render()">
+<input id="search" aria-label="بحث في العمليات" placeholder="الصنف، الباركود، المستلم أو القسم" maxlength="160" oninput="scheduleSearch()">
+<select id="type" onchange="load()">
 <option value="">كل الحركات</option>
 <option value="issue">📤 صرف</option>
 <option value="receipt">📥 استلام</option>
@@ -41,7 +41,7 @@ dialog::backdrop{background:#000a}dialog label{display:grid;gap:6px;margin:12px 
 <button class="secondary" onclick="load()">↻ تحديث السجل</button>
 <button class="secondary" onclick="clearFilters()">✕ مسح الفلاتر</button>
 <div id="status" class="meta" role="status"></div>
-<div class="hint">التسوية تظهر بشكل مستقل حتى تفرقها عن الصرف والاستلام العادي.</div>
+<div class="hint">يبدأ السجل بآخر ٧ أيام. غيّر التاريخين للبحث عن عمليات أقدم.</div>
 </div>
 
 <div id="summary" class="summary"></div>
@@ -62,7 +62,7 @@ dialog::backdrop{background:#000a}dialog label{display:grid;gap:6px;margin:12px 
 </dialog>
 <script>
 const pageUserId=SumerSession.read()?.user?.id;
-let rows=[], role=null, edit=null, editBusy=false, openingEdit=false, loadController=null, visibleRows=50;
+let rows=[], role=null, edit=null, editBusy=false, openingEdit=false, loadController=null, searchTimer=null, nextCursor=null, loading=false, total=0;
 const $=id=>document.getElementById(id);
 
 function cfg(){
@@ -71,26 +71,9 @@ function cfg(){
  if(!url||!key) throw new Error('بيانات Supabase غير موجودة على هذا الجهاز. افتح التطبيق واتصل بقاعدة البيانات أولاً.');
  return {url:url.replace(/\/$/,''),key};
 }
-function sessionToken(){
- const session=JSON.parse(localStorage.getItem('sumer_auth_session')||'null');
- if(!session?.access_token)throw new Error('سجل الدخول من الصفحة الرئيسية أولاً.');
- return session.access_token;
-}
-
 function iraqTime(v){try{return new Intl.DateTimeFormat('ar-IQ',{timeZone:'Asia/Baghdad',dateStyle:'medium',timeStyle:'medium'}).format(new Date(v))}catch{return v||'—'}}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c]))}
 
-function isAdjustment(x){
- const reason=String(x.reason||'').toLowerCase();
- const note=String(x.note||'').toLowerCase();
- return reason.includes('تسوية')||reason.includes('جرد')||/تسوية.*جرد/.test(note)||note.includes('الجرد الفعلي');
-}
-function operationType(x){
- if(isAdjustment(x)) return 'adjustment';
- const mt=String(x.movement_type||x.type||'').toLowerCase();
- if(/issue|out|صرف|خروج/.test(mt)) return 'issue';
- return 'receipt';
-}
 function operationLabel(t){
  if(t==='adjustment') return '⚖️ تسوية جرد';
  return t==='issue'?'📤 صرف':'📥 استلام';
@@ -114,77 +97,72 @@ function dateBounds(from,to){
  return {start,end};
 }
 
-async function loadLedger(table,bounds,signal){
- const records=[];
- const select='id,created_at,quantity,note,unit_price_snapshot,product:products(id,name,barcode,unit)';
- let cursor;
- while(!signal.aborted){
-  const q=new URLSearchParams({select:select+(table==='stock_issues'?',received_by_name,reason,department_name':''),order:'created_at.desc,id.desc',limit:'250'});
-  if(bounds.start)q.append('created_at','gte.'+bounds.start);
-  if(bounds.end)q.append('created_at','lt.'+bounds.end);
-  if(cursor)q.set('or',`(created_at.lt.${cursor.created_at},and(created_at.eq.${cursor.created_at},id.lt.${cursor.id}))`);
-  const page=await request(table+'?'+q,{signal});
-  if(!Array.isArray(page))throw new Error('تعذر قراءة بيانات العمليات.');
-  if(!page.length)return records;
-  const last=page[page.length-1];
-  if(last.id===cursor?.id)throw new Error('تعذر استكمال تحميل الفترة.');
-  records.push(...page.map(x=>({...x,table,movement_type:table==='stock_issues'?'issue':'receipt'})));
-  cursor=last;
- }
- return records;
+function defaultDates(){
+ const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Baghdad',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());
+ const day=Object.fromEntries(today.map(x=>[x.type,x.value]));
+ const last=day.year+'-'+day.month+'-'+day.day;
+ const first=new Date(Date.parse(last+'T00:00:00Z')-6*86400000).toISOString().slice(0,10);
+ $('from').value=first;$('to').value=last;
 }
 
-async function load(){
+async function load(append=false){
+ clearTimeout(searchTimer);
+ if(append&&(!nextCursor||loading))return;
  loadController?.abort();
  const controller=new AbortController(),{signal}=controller;
- loadController=controller;rows=[];visibleRows=50;role=null;
- $('summary').innerHTML='';$('more').hidden=true;
- $('status').textContent='جاري تحميل العمليات…';$('list').textContent='';
+ loadController=controller;
+ const cursor=append?nextCursor:null;
+ loading=true;$('more').disabled=true;
+ if(!append){
+  nextCursor=null;rows=[];role=null;
+  $('list').textContent='';$('summary').innerHTML='';$('more').hidden=true;
+ }
+ $('status').textContent=append?'جاري تحميل المزيد…':'جاري البحث في الفترة المحددة…';
  try{
-  const bounds=dateBounds($('from').value,$('to').value);
-  const user=pageUserId;
-  sessionToken();
-  const [userRole,issues,receipts]=await Promise.all([
-   request('user_roles?select=role&active=eq.true&user_id=eq.'+encodeURIComponent(user),{signal}),
-   loadLedger('stock_issues',bounds,signal),loadLedger('stock_receipts',bounds,signal)
-  ]);
+  const {start,end}=dateBounds($('from').value,$('to').value);
+  if(!start||!end)throw new Error('اختر تاريخ البداية والنهاية للبحث.');
+  const body={p_from:start,p_until:end,p_query:$('search').value.trim(),p_kind:$('type').value};
+  if(cursor)Object.assign(body,{p_before_at:cursor.created_at,p_before_id:cursor.id,p_before_table:cursor.table});
+  const result=await request('rpc/search_inventory_operations',{
+   method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal
+  });
   if(signal.aborted)return;
-  if(!userRole?.length)throw new Error('الحساب لا يملك صلاحية قراءة العمليات.');
-  role=userRole[0].role;
-  rows=[...issues,...receipts].sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at)||(a.id<b.id?1:-1));
-  $('status').textContent='تم تحميل '+rows.length+' عملية في الفترة المحددة.';
-  render();
+  if(!Array.isArray(result?.rows))throw new Error('تعذر قراءة سجل العمليات.');
+  role=result.role;
+  if(!append){
+   if(!result.counts)throw new Error('تعذر قراءة عدد النتائج.');
+   total=result.counts.total;
+   $('summary').innerHTML=[['كل النتائج',total],['صرف',result.counts.issue],['استلام',result.counts.receipt],['تسويات',result.counts.adjustment]]
+    .map(([label,count])=>'<div class="stat"><b>'+esc(count)+'</b><small>'+label+'</small></div>').join('');
+  }
+  rows.push(...result.rows);
+  nextCursor=result.has_more?result.rows.at(-1):null;
+  render(result.rows,append);
+  $('status').textContent='عرض '+rows.length+' من '+total+' عملية مطابقة.';
  }catch(error){
   if(signal.aborted)return;
-  controller.abort();
   $('status').textContent=error.message;
-  $('list').textContent='تعذر عرض العمليات.';
+  if(!append)$('list').textContent='تعذر عرض العمليات.';
+ }finally{
+  if(loadController===controller){loading=false;$('more').disabled=false;$('more').hidden=!nextCursor;}
  }
+}
+
+function scheduleSearch(){
+ clearTimeout(searchTimer);
+ loadController?.abort();
+ nextCursor=null;$('more').hidden=true;
+ searchTimer=setTimeout(()=>load(),300);
 }
 
 function clearFilters(){
- for(const id of ['search','type','from','to'])$(id).value='';
- load();
+ $('search').value='';$('type').value='';
+ defaultDates();load();
 }
-function normalize(value){
- return String(value??'').trim().toLowerCase().replace(/[٠-٩۰-۹]/g,c=>String(c.charCodeAt(0)-(c<='٩'?1632:1776)));
-}
-function matchingOperations(records,query,type){
- const terms=normalize(query).split(/\s+/).filter(Boolean);
- return records.filter(x=>{
-  const fields=[x.product?.name,x.product?.barcode,x.received_by_name,x.department_name].map(normalize);
-  return (!type||operationType(x)===type)&&terms.every(term=>fields.some(field=>field.includes(term)));
- });
-}
-function render(){
- if(!role)return;
- const filtered=matchingOperations(rows,$('search').value,$('type').value);
- const counts={issue:0,receipt:0,adjustment:0};
- for(const x of filtered)counts[operationType(x)]++;
- $('summary').innerHTML=[['كل النتائج',filtered.length],['صرف',counts.issue],['استلام',counts.receipt],['تسويات',counts.adjustment]]
-  .map(([label,count])=>'<div class="stat"><b>'+count+'</b><small>'+label+'</small></div>').join('');
- $('list').innerHTML=filtered.slice(0,visibleRows).map(x=>{
-  const type=operationType(x),sign=x.table==='stock_issues'?'−':'+';
+
+function render(records,append){
+ const html=records.map(x=>{
+  const type=x.kind,sign=x.table==='stock_issues'?'−':'+';
   const editButton=role==='admin'?'<button class="secondary edit-quantity" data-table="'+esc(x.table)+'" data-id="'+esc(x.id)+'">تعديل الكمية وسجل التصحيحات</button>':'';
   return '<article class="item"><div class="head"><b>'+esc(x.product?.name||'صنف غير معروف')+'</b><span class="type '+type+'">'+operationLabel(type)+'</span></div>'+
    '<div class="meta">الكمية: <b>'+sign+esc(x.quantity)+'</b> '+esc(x.product?.unit||'')+
@@ -192,8 +170,9 @@ function render(){
    '<br>المستلم: '+esc(x.received_by_name||'—')+' · القسم: '+esc(x.department_name||'—')+
    '<br>السبب: '+esc(x.reason||'—')+' · ملاحظة: '+esc(x.note||'—')+
    '<br>الوقت: '+esc(iraqTime(x.created_at))+'</div>'+editButton+'</article>';
- }).join('')||'<p class="empty">لا توجد عمليات مطابقة.</p>';
- $('more').hidden=filtered.length<=visibleRows;
+ }).join('');
+ if(append)$('list').insertAdjacentHTML('beforeend',html);
+ else $('list').innerHTML=html||'<p class="empty">لا توجد عمليات مطابقة.</p>';
 }
 
 const correction=body=>request('rpc/correct_movement_v1',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -253,11 +232,13 @@ $('editForm').addEventListener('submit',saveEdit);
 $('editQuantity').addEventListener('input',updatePreview);
 $('closeEdit').addEventListener('click',()=>$('editDialog').close());
 $('editDialog').addEventListener('cancel',e=>{if(editBusy)e.preventDefault();});
-$('more').addEventListener('click',()=>{visibleRows+=50;render();});
+$('more').addEventListener('click',()=>load(true));
+defaultDates();
 load();
 
 </script>
 </main>
 </body>
 </html>
+
 
