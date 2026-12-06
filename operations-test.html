@@ -54,7 +54,13 @@ function cfg(){
  if(!url||!key) throw new Error('بيانات Supabase غير موجودة على هذا الجهاز. افتح التطبيق واتصل بقاعدة البيانات أولاً.');
  return {url:url.replace(/\/$/,''),key};
 }
-function headers(){const {key}=cfg();return {'apikey':key,'Authorization':'Bearer '+key};}
+function sessionToken(){
+ const session=JSON.parse(localStorage.getItem('sumer_auth_session')||'null');
+ if(!session?.access_token)throw new Error('سجل الدخول من الصفحة الرئيسية أولاً.');
+ return session.access_token;
+}
+
+function headers(){const {key}=cfg();return {'apikey':key,'Authorization':'Bearer '+sessionToken()};}
 function iraqTime(v){try{return new Intl.DateTimeFormat('ar-IQ',{timeZone:'Asia/Baghdad',dateStyle:'medium',timeStyle:'medium'}).format(new Date(v))}catch{return v||'—'}}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c]))}
 
