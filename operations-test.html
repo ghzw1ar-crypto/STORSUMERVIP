@@ -12,11 +12,13 @@ main{max-width:620px;margin:auto;padding:16px 14px 90px}.top{display:flex;align-
 .filters{display:grid;grid-template-columns:1fr 1fr;gap:8px}.filters input,.filters select,.filters input[type=date]{width:100%;background:#111417;color:#fff;border:1px solid var(--line);border-radius:12px;padding:11px}
 .filter-full{grid-column:1/-1}
 button{width:100%;border:0;border-radius:12px;padding:12px;background:var(--orange);font-weight:900;margin-top:9px}.secondary{background:#25292e;color:#fff;border:1px solid var(--line)}
-.summary{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.stat{text-align:center;background:#111417;border:1px solid var(--line);border-radius:13px;padding:10px}.stat b{display:block;font-size:20px}.stat small{color:var(--muted)}
+.summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}.stat{text-align:center;background:#111417;border:1px solid var(--line);border-radius:13px;padding:10px}.stat b{display:block;font-size:20px}.stat small{color:var(--muted)}
 .item{border:1px solid var(--line);border-radius:15px;padding:12px;margin:8px 0;background:#1a1c20}.head{display:flex;justify-content:space-between;gap:8px}.name{font-weight:900}.type{font-weight:900}.issue{color:var(--red)}.receipt{color:var(--green)}.adjustment{color:var(--yellow)}
 .meta{color:var(--muted);font-size:11px;line-height:1.8;margin-top:7px}.empty{text-align:center;color:var(--muted);padding:28px}
 .badge{display:inline-block;font-size:10px;padding:4px 7px;border-radius:8px;background:rgba(246,196,83,.12);color:var(--yellow);margin-right:5px}
 .clear{background:#331a1a;color:#ffb1b1}.hint{font-size:11px;color:var(--muted);margin-top:7px}
+dialog{width:min(470px,calc(100% - 24px));max-height:90dvh;overflow:auto;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:18px}
+dialog::backdrop{background:#000a}dialog label{display:grid;gap:6px;margin:12px 0}dialog input{width:100%;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--text);padding:10px}.corrections{margin-top:14px}.corrections li{margin:8px 0}.edit-quantity{font-size:12px;width:auto}
 </style>
 </head>
 <body>
@@ -25,27 +27,40 @@ button{width:100%;border:0;border-radius:12px;padding:12px;background:var(--oran
 
 <div class="card">
 <div class="filters">
-<input id="search" placeholder="🔎 بحث بالصنف أو الباركود..." oninput="render()">
-<select id="type" onchange="render()">
+<input id="search" aria-label="بحث في العمليات" placeholder="الصنف، الباركود، المستلم أو القسم" oninput="visibleRows=50;render()">
+<select id="type" onchange="visibleRows=50;render()">
 <option value="">كل الحركات</option>
 <option value="issue">📤 صرف</option>
 <option value="receipt">📥 استلام</option>
 <option value="adjustment">⚖️ تسوية جرد</option>
 </select>
-<input id="from" type="date" title="من تاريخ" onchange="render()">
-<input id="to" type="date" title="إلى تاريخ" onchange="render()">
+<input id="from" type="date" aria-label="من تاريخ" onchange="load()">
+<input id="to" type="date" aria-label="إلى تاريخ" onchange="load()">
 </div>
 <button class="secondary" onclick="load()">↻ تحديث السجل</button>
 <button class="secondary" onclick="clearFilters()">✕ مسح الفلاتر</button>
-<div id="status" class="meta"></div>
+<div id="status" class="meta" role="status"></div>
 <div class="hint">التسوية تظهر بشكل مستقل حتى تفرقها عن الصرف والاستلام العادي.</div>
 </div>
 
 <div id="summary" class="summary"></div>
 <div id="list" class="card"></div>
 
+<button id="more" class="secondary" hidden>عرض المزيد</button>
+<dialog id="editDialog" aria-labelledby="editTitle">
+ <h2 id="editTitle">تعديل الكمية</h2>
+ <p id="editStock"></p>
+ <form id="editForm">
+  <label>الكمية الصحيحة<input id="editQuantity" type="number" min="0" step="any" required></label>
+  <label>سبب التصحيح<input id="editReason" maxlength="500" required></label>
+  <p id="editPreview" class="hint"></p><p id="editStatus" role="status"></p>
+  <button id="saveEdit" type="submit">حفظ التصحيح</button>
+ </form>
+ <button id="closeEdit" class="secondary">إغلاق</button>
+ <section class="corrections"><h3>سجل التصحيحات</h3><ul id="editHistory"></ul></section>
+</dialog>
 <script>
-let rows=[];
+let rows=[], role=null, edit=null, editBusy=false, openingEdit=false, loadController=null, visibleRows=50;
 const $=id=>document.getElementById(id);
 
 function cfg(){
@@ -67,7 +82,7 @@ function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&l
 function isAdjustment(x){
  const reason=String(x.reason||'').toLowerCase();
  const note=String(x.note||'').toLowerCase();
- return reason.includes('تسوية')||reason.includes('جرد')||note.includes('تسوية جرد')||note.includes('الجرد الفعلي');
+ return reason.includes('تسوية')||reason.includes('جرد')||/تسوية.*جرد/.test(note)||note.includes('الجرد الفعلي');
 }
 function operationType(x){
  if(isAdjustment(x)) return 'adjustment';
@@ -79,107 +94,167 @@ function operationLabel(t){
  if(t==='adjustment') return '⚖️ تسوية جرد';
  return t==='issue'?'📤 صرف':'📥 استلام';
 }
-function signedQty(x,t){
- const q=Math.abs(Number(x.quantity||0));
- if(t==='issue') return '−'+q;
- if(t==='receipt') return '+'+q;
- return (Number(x.quantity||0)<0?'−':'+')+q;
+async function request(path,opts={}){
+ const {url}=cfg();
+ const response=await fetch(url+'/rest/v1/'+path,{...opts,headers:{...headers(),...opts.headers}});
+ const data=await response.json().catch(()=>null);
+ if(!response.ok){
+  const error=new Error(data?.message||'تعذر الاتصال بسجل العمليات (HTTP '+response.status+')');
+  error.code=data?.code;
+  throw error;
+ }
+ return data;
+}
+
+function dateBounds(from,to){
+ if(from&&to&&from>to)throw new Error('تاريخ البداية يجب أن يسبق تاريخ النهاية أو يساويه.');
+ const start=from?new Date(from+'T00:00:00+03:00').toISOString():null;
+ const end=to?new Date(Date.parse(to+'T00:00:00+03:00')+86400000).toISOString():null;
+ return {start,end};
+}
+
+async function loadLedger(table,bounds,signal){
+ const records=[];
+ const select='id,created_at,quantity,note,unit_price_snapshot,product:products(id,name,barcode,unit)';
+ let cursor;
+ while(!signal.aborted){
+  const q=new URLSearchParams({select:select+(table==='stock_issues'?',received_by_name,reason,department_name':''),order:'created_at.desc,id.desc',limit:'250'});
+  if(bounds.start)q.append('created_at','gte.'+bounds.start);
+  if(bounds.end)q.append('created_at','lt.'+bounds.end);
+  if(cursor)q.set('or',`(created_at.lt.${cursor.created_at},and(created_at.eq.${cursor.created_at},id.lt.${cursor.id}))`);
+  const page=await request(table+'?'+q,{signal});
+  if(!Array.isArray(page))throw new Error('تعذر قراءة بيانات العمليات.');
+  if(!page.length)return records;
+  const last=page[page.length-1];
+  if(last.id===cursor?.id)throw new Error('تعذر استكمال تحميل الفترة.');
+  records.push(...page.map(x=>({...x,table,movement_type:table==='stock_issues'?'issue':'receipt'})));
+  cursor=last;
+ }
+ return records;
 }
 
 async function load(){
+ loadController?.abort();
+ const controller=new AbortController(),{signal}=controller;
+ loadController=controller;rows=[];visibleRows=50;role=null;
+ $('summary').innerHTML='';$('more').hidden=true;
+ $('status').textContent='جاري تحميل العمليات…';$('list').textContent='';
  try{
-  $('status').textContent='جاري تحميل سجل العمليات...';
-  const {url}=cfg();
-  const r=await fetch(url+'/rest/v1/stock_movements?select=*&order=created_at.desc&limit=500',{headers:headers()});
-  if(!r.ok) throw new Error('تعذر تحميل السجل: HTTP '+r.status);
-  rows=await r.json();
-
-  const p=await fetch(url+'/rest/v1/products?select=id,name,barcode,unit,unit_price',{headers:headers()});
-  if(p.ok){
-   const products=await p.json();
-   const map=new Map(products.map(x=>[x.id,x]));
-   rows=rows.map(x=>({...x,product:map.get(x.product_id)}));
-  }
-  $('status').textContent='تم تحميل '+rows.length+' عملية';
+  const bounds=dateBounds($('from').value,$('to').value);
+  const user=JSON.parse(localStorage.getItem('sumer_auth_session')||'null')?.user?.id;
+  sessionToken();
+  const [userRole,issues,receipts]=await Promise.all([
+   request('user_roles?select=role&active=eq.true&user_id=eq.'+encodeURIComponent(user),{signal}),
+   loadLedger('stock_issues',bounds,signal),loadLedger('stock_receipts',bounds,signal)
+  ]);
+  if(signal.aborted)return;
+  if(!userRole?.length)throw new Error('الحساب لا يملك صلاحية قراءة العمليات.');
+  role=userRole[0].role;
+  rows=[...issues,...receipts].sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at)||(a.id<b.id?1:-1));
+  $('status').textContent='تم تحميل '+rows.length+' عملية في الفترة المحددة.';
   render();
- }catch(e){
-  $('status').textContent=e.message||String(e);
-  $('list').innerHTML='<div class="empty">⚠️ '+esc($('status').textContent)+'</div>';
+ }catch(error){
+  if(signal.aborted)return;
+  controller.abort();
+  $('status').textContent=error.message;
+  $('list').textContent='تعذر عرض العمليات.';
  }
 }
 
 function clearFilters(){
- $('search').value='';
- $('type').value='';
- $('from').value='';
- $('to').value='';
- render();
+ for(const id of ['search','type','from','to'])$(id).value='';
+ load();
 }
-
-function render(){
- const q=$('search').value.trim().toLowerCase();
- const t=$('type').value;
- const from=$('from').value;
- const to=$('to').value;
-
- const filtered=rows.filter(x=>{
-  const name=String(x.product?.name||'').toLowerCase();
-  const barcode=String(x.product?.barcode||'');
-  const okQ=!q||name.includes(q)||barcode.includes(q);
-
-  const ot=operationType(x);
-  const okT=!t||ot===t;
-
-  const d=new Date(x.created_at);
-  const day=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
-  const okFrom=!from||day>=from;
-  const okTo=!to||day<=to;
-
-  return okQ&&okT&&okFrom&&okTo;
+function normalize(value){
+ return String(value??'').trim().toLowerCase().replace(/[٠-٩۰-۹]/g,c=>String(c.charCodeAt(0)-(c<='٩'?1632:1776)));
+}
+function matchingOperations(records,query,type){
+ const terms=normalize(query).split(/\s+/).filter(Boolean);
+ return records.filter(x=>{
+  const fields=[x.product?.name,x.product?.barcode,x.received_by_name,x.department_name].map(normalize);
+  return (!type||operationType(x)===type)&&terms.every(term=>fields.some(field=>field.includes(term)));
  });
-
- const issues=filtered.filter(x=>operationType(x)==='issue').length;
- const receipts=filtered.filter(x=>operationType(x)==='receipt').length;
- const adjustments=filtered.filter(x=>operationType(x)==='adjustment').length;
-
- $('summary').innerHTML=
- '<div class="stat"><b>'+filtered.length+'</b><small>كل العمليات</small></div>'+
- '<div class="stat"><b>'+issues+'</b><small>صرف</small></div>'+
- '<div class="stat"><b>'+receipts+'</b><small>استلام</small></div>';
-
- if(!filtered.length){
-  $('list').innerHTML='<div class="empty">لا توجد عمليات مطابقة.</div>';
-  return;
- }
-
- const adjustmentSummary=adjustments?
-   '<div class="hint" style="margin-bottom:8px">⚖️ تسويات الجرد المطابقة للفلاتر: <b>'+adjustments+'</b></div>':'';
-
- $('list').innerHTML=adjustmentSummary+filtered.map(x=>{
-  const ot=operationType(x);
-  const p=x.product;
-  const person=x.received_by_name||x.issued_by||x.received_by||'—';
-  const price=x.unit_price_snapshot??x.unit_price??'—';
-  const q=signedQty(x,ot);
-  const badge=ot==='adjustment'?'<span class="badge">جرد فعلي</span>':'';
-
-  return '<div class="item">'+
-   '<div class="head">'+
-    '<div class="name">'+esc(p?.name||'صنف غير معروف')+'</div>'+
-    '<div class="type '+(ot==='issue'?'issue':ot==='adjustment'?'adjustment':'receipt')+'">'+operationLabel(ot)+'</div>'+
-   '</div>'+
-   '<div class="meta">'+
-    'الكمية: <b>'+esc(q)+'</b> '+esc(p?.unit||'')+' '+badge+'<br>'+
-    'السعر: '+esc(String(price))+' د.ع<br>'+
-    'المستلم: '+esc(String(person))+'<br>'+\n    'القسم: '+esc(String(x.department_name||'غير محدد'))+'<br>'+
-    'السبب: '+esc(String(x.reason||'—'))+'<br>'+
-    'الملاحظة: '+esc(String(x.note||'—'))+'<br>'+
-    'الوقت: '+esc(iraqTime(x.created_at))+
-   '</div>'+
-  '</div>';
- }).join('');
 }
+function render(){
+ if(!role)return;
+ const filtered=matchingOperations(rows,$('search').value,$('type').value);
+ const counts={issue:0,receipt:0,adjustment:0};
+ for(const x of filtered)counts[operationType(x)]++;
+ $('summary').innerHTML=[['كل النتائج',filtered.length],['صرف',counts.issue],['استلام',counts.receipt],['تسويات',counts.adjustment]]
+  .map(([label,count])=>'<div class="stat"><b>'+count+'</b><small>'+label+'</small></div>').join('');
+ $('list').innerHTML=filtered.slice(0,visibleRows).map(x=>{
+  const type=operationType(x),sign=x.table==='stock_issues'?'−':'+';
+  const editButton=role==='admin'?'<button class="secondary edit-quantity" data-table="'+esc(x.table)+'" data-id="'+esc(x.id)+'">تعديل الكمية وسجل التصحيحات</button>':'';
+  return '<article class="item"><div class="head"><b>'+esc(x.product?.name||'صنف غير معروف')+'</b><span class="type '+type+'">'+operationLabel(type)+'</span></div>'+
+   '<div class="meta">الكمية: <b>'+sign+esc(x.quantity)+'</b> '+esc(x.product?.unit||'')+
+   ' · سعر الوحدة: '+esc(x.unit_price_snapshot??'—')+' د.ع<br>الباركود: '+esc(x.product?.barcode||'—')+
+   '<br>المستلم: '+esc(x.received_by_name||'—')+' · القسم: '+esc(x.department_name||'—')+
+   '<br>السبب: '+esc(x.reason||'—')+' · ملاحظة: '+esc(x.note||'—')+
+   '<br>الوقت: '+esc(iraqTime(x.created_at))+'</div>'+editButton+'</article>';
+ }).join('')||'<p class="empty">لا توجد عمليات مطابقة.</p>';
+ $('more').hidden=filtered.length<=visibleRows;
+}
+
+const correction=body=>request('rpc/correct_movement_v1',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+function updatePreview(){
+ const n=$('editQuantity').valueAsNumber;
+ const delta=(n-Number(edit.data.record.quantity))*(edit.table==='stock_receipts'?1:-1);
+ $('editPreview').textContent=edit.data.stock!==null&&Number.isFinite(n)?'الرصيد المتوقع بعد التصحيح: '+(Number(edit.data.stock)+delta):'';
+}
+async function openEdit(table,id){
+ if(role!=='admin'||openingEdit||$('editDialog').open)return;
+ openingEdit=true;
+ try{
+  const data=await correction({p_action:'get',p_table:table,p_id:id});
+  const actor=JSON.parse(localStorage.getItem('sumer_auth_session')||'null')?.user?.id;
+  const key='sumer_movement_edit_'+actor+'_'+table+'_'+id;
+  const pending=JSON.parse(localStorage.getItem(key)||'null');
+  edit={table,id,data,key};
+  $('editTitle').textContent=(table==='stock_issues'?'تصحيح صرف: ':'تصحيح استلام: ')+(data.product?.name||'الصنف');
+  $('editStock').textContent='الكمية المسجلة: '+data.record.quantity+' · الرصيد الحالي: '+(data.stock??'—');
+  $('editQuantity').value=pending?.p_quantity??data.record.quantity;
+  $('editReason').value=pending?.p_reason??'';
+  $('editStatus').textContent=pending?'أعد حفظ التصحيح السابق بنفس البيانات للتحقق من نتيجته.':'';
+  $('editHistory').innerHTML=(data.history||[]).map(h=>'<li>من '+esc(h.old_quantity)+' إلى '+esc(h.new_quantity)+' · '+esc(h.actor_name)+' · '+esc(iraqTime(h.created_at))+'<br>'+esc(h.reason)+'</li>').join('')||'<li>لا توجد تصحيحات سابقة.</li>';
+  updatePreview();
+  $('editDialog').showModal();
+ }catch(error){$('status').textContent=error.message;}
+ finally{openingEdit=false;}
+}
+async function saveEdit(event){
+ event.preventDefault();
+ if(editBusy||!edit||role!=='admin')return;
+ const quantity=$('editQuantity').valueAsNumber,reason=$('editReason').value.trim();
+ if(!Number.isFinite(quantity)||quantity<0||!reason){$('editStatus').textContent='أدخل كمية غير سالبة وسبب التصحيح.';return;}
+ editBusy=true;$('saveEdit').disabled=true;$('closeEdit').disabled=true;
+ try{
+  const pending=JSON.parse(localStorage.getItem(edit.key)||'null');
+  if(pending&&(pending.p_quantity!==quantity||pending.p_reason!==reason))throw new Error('أكمل طلب التصحيح السابق بنفس كميته وسببه.');
+  const body=pending||{p_action:'save',p_table:edit.table,p_id:edit.id,p_quantity:quantity,p_reason:reason,p_token:edit.data.token,p_request_id:crypto.randomUUID()};
+  localStorage.setItem(edit.key,JSON.stringify(body));
+  const result=await correction(body);
+  if(!result?.success)throw new Error('لم يصل تأكيد الحفظ. أعد المحاولة بنفس البيانات.');
+  localStorage.removeItem(edit.key);
+  $('editDialog').close();
+  await load();
+  if(role)$('status').textContent='حُفظ التصحيح وحُدّث السجل.';
+ }catch(error){
+  if(['22023','40001','42501','23503'].includes(error.code))localStorage.removeItem(edit.key);
+  $('editStatus').textContent=error.message;
+  if(error.code==='40001')$('editStatus').textContent+=' أغلق النافذة وأعد فتح العملية.';
+ }finally{editBusy=false;$('saveEdit').disabled=false;$('closeEdit').disabled=false;}
+}
+$('list').addEventListener('click',e=>{
+ const button=e.target.closest('[data-table][data-id]');
+ if(button)openEdit(button.dataset.table,button.dataset.id);
+});
+$('editForm').addEventListener('submit',saveEdit);
+$('editQuantity').addEventListener('input',updatePreview);
+$('closeEdit').addEventListener('click',()=>$('editDialog').close());
+$('editDialog').addEventListener('cancel',e=>{if(editBusy)e.preventDefault();});
+$('more').addEventListener('click',()=>{visibleRows+=50;render();});
 load();
+
 </script>
 </main>
 </body>
