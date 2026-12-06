@@ -41,10 +41,16 @@ button{width:100%;border:0;border-radius:13px;padding:14px;margin-top:10px;font-
 const URL=localStorage.getItem('sumer_supabase_url')||'';
 const KEY=localStorage.getItem('sumer_supabase_key')||'';
 let warehouses=[],products=[],stock=[],counts={},applying=false;
+function sessionToken(){
+ const session=JSON.parse(localStorage.getItem('sumer_auth_session')||'null');
+ if(!session?.access_token)throw new Error('سجل الدخول من الصفحة الرئيسية أولاً.');
+ return session.access_token;
+}
+
 const $=x=>document.getElementById(x);
 const esc=s=>String(s??'').replace(/[&<>"]/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m]));
 async function api(path){
- const r=await fetch(URL+'/rest/v1/'+path,{headers:{apikey:KEY,Authorization:'Bearer '+KEY}});
+ const r=await fetch(URL+'/rest/v1/'+path,{headers:{apikey:KEY,Authorization:'Bearer '+sessionToken()}});
  const t=await r.text();let d;try{d=JSON.parse(t)}catch{d=t}
  if(!r.ok)throw Error(typeof d==='string'?d:JSON.stringify(d));return d;
 }
@@ -109,105 +115,17 @@ async function applyAdjustment(){
  $('applyBtn').disabled=true;
  $('status').textContent='جاري تنفيذ التسوية…';
 
- const stockFilter=
-   'warehouse_id=eq.'+encodeURIComponent(wh())+
-   '&product_id=eq.'+encodeURIComponent(x.p.id);
-
  try{
-   // 1) تحديث كمية stock باستخدام warehouse_id + product_id.
-   // لا نعتمد على id لأن صفحة الاختبار لا تحتاج تحميله.
-   const stockUrl=URL+'/rest/v1/stock?'+stockFilter;
-
-   const up=await fetch(stockUrl,{
-     method:'PATCH',
-     headers:{
-       apikey:KEY,
-       Authorization:'Bearer '+KEY,
-       'Content-Type':'application/json',
-       Prefer:'return=representation'
-     },
-     body:JSON.stringify({quantity:newQty})
-   });
-
-   const upText=await up.text();
-   let upData=[];
-   try{upData=upText?JSON.parse(upText):[]}catch{}
-
-   if(!up.ok) throw new Error('فشل تحديث كمية المخزون: HTTP '+up.status+' '+upText);
-   if(!Array.isArray(upData)||upData.length===0){
-     throw new Error('لم يتم تحديث المخزون. تحقق من صلاحيات Supabase (RLS) أو سجل stock.');
-   }
-
-   // 2) تسجيل الحركة في الجدول الأساسي، وليس في stock_movements.
-   // stock_movements في المشروع View مبني من stock_issues و stock_receipts،
-   // لذلك لا يمكن INSERT مباشرة داخله.
-   const isDecrease=difference<0;
-   const table=isDecrease?'stock_issues':'stock_receipts';
-   const record=isDecrease ? {
-     warehouse_id:wh(),
-     product_id:x.p.id,
-     quantity:Math.abs(difference),
-     received_by_name:'تسوية جرد فعلي',
-     reason:'تسوية جرد فعلي',
-     note:'الجرد الفعلي: '+oldQty+' → '+newQty,
-     unit_price_snapshot:Number(x.p.unit_price||0)
-   } : {
-     warehouse_id:wh(),
-     product_id:x.p.id,
-     quantity:difference,
-     note:'تسوية جرد فعلي: '+oldQty+' → '+newQty
-   };
-
-   const mv=await fetch(URL+'/rest/v1/'+table,{
+   const response=await fetch(URL+'/rest/v1/rpc/apply_inventory_adjustment',{
      method:'POST',
-     headers:{
-       apikey:KEY,
-       Authorization:'Bearer '+KEY,
-       'Content-Type':'application/json',
-       Prefer:'return=representation'
-     },
-     body:JSON.stringify(record)
+     headers:{apikey:KEY,Authorization:'Bearer '+sessionToken(),'Content-Type':'application/json'},
+     body:JSON.stringify({p_warehouse_id:wh(),p_product_id:x.p.id,p_actual:newQty,
+       p_note:'تسوية جرد فعلي: '+oldQty+' → '+newQty})
    });
-
-   const mvText=await mv.text();
-   if(!mv.ok){
-     // Rollback: نرجع كمية المخزون القديمة إذا فشل تسجيل الحركة.
-     await fetch(stockUrl,{
-       method:'PATCH',
-       headers:{
-         apikey:KEY,
-         Authorization:'Bearer '+KEY,
-         'Content-Type':'application/json',
-         Prefer:'return=minimal'
-       },
-       body:JSON.stringify({quantity:oldQty})
-     });
-
-     throw new Error('تم إلغاء التسوية لأن تسجيل حركة الجرد فشل: HTTP '+mv.status+' '+mvText);
-   }
-
-   // إشعار Telegram بنفس نظام الحركات الحالي.
-   try{
-     const telegramRecord={
-       warehouse_id:wh(),
-       product_id:x.p.id,
-       quantity:Math.abs(difference),
-       reason:'تسوية جرد فعلي',
-       note:'الجرد الفعلي: '+oldQty+' → '+newQty,
-       unit_price_snapshot:Number(x.p.unit_price||0),
-       created_at:new Date().toISOString()
-     };
-     if(isDecrease) telegramRecord.received_by_name='تسوية جرد فعلي';
-     const fnUrl=URL.replace(/\/$/,'')+'/functions/v1/telegram-stock-v2';
-     await fetch(fnUrl,{
-       method:'POST',
-       headers:{apikey:KEY,Authorization:'Bearer '+KEY,'Content-Type':'application/json'},
-       body:JSON.stringify({type:'INSERT',table,record:telegramRecord})
-     });
-   }catch(_telegramError){
-     console.warn('Telegram adjustment notification failed');
-   }
-
+   const text=await response.text();
+   if(!response.ok)throw new Error(response.status===403?'تنفيذ تسوية الجرد متاح للمدير فقط.':text);
+   const result=JSON.parse(text);
+   if(!result || !('changed' in result))throw new Error('لم يصل تأكيد تنفيذ التسوية.');
    // تحديث الذاكرة المحلية فقط بعد نجاح العمليتين.
    stock=stock.map(s=>{
      if(String(s.product_id)===String(x.p.id)&&String(s.warehouse_id)===String(wh())){
