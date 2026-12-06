@@ -171,7 +171,7 @@ function render(){
    '<div class="meta">'+
     'الكمية: <b>'+esc(q)+'</b> '+esc(p?.unit||'')+' '+badge+'<br>'+
     'السعر: '+esc(String(price))+' د.ع<br>'+
-    'الشخص: '+esc(String(person))+'<br>'+
+    'المستلم: '+esc(String(person))+'<br>'+\n    'القسم: '+esc(String(x.department_name||'غير محدد'))+'<br>'+
     'السبب: '+esc(String(x.reason||'—'))+'<br>'+
     'الملاحظة: '+esc(String(x.note||'—'))+'<br>'+
     'الوقت: '+esc(iraqTime(x.created_at))+
