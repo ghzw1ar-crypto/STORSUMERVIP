@@ -264,6 +264,7 @@ body{min-height:100vh}
   <div id="inventoryList" class="product-list"></div>
 </main>
 
+<div id="movementEditModal" class="modal-backdrop" onclick="if(event.target===this)closeMovementEdit()"><div class="edit-modal" dir="rtl"><h2 id="movementEditTitle">تصحيح الكمية</h2><div class="row"><span>الكمية المسجلة</span><b id="movementEditOld"></b></div><div class="row"><span>الرصيد الحالي</span><b id="movementEditStock"></b></div><div class="field"><label>الكمية الصحيحة للعملية</label><input id="movementEditQuantity" type="number" min="0" step="any" oninput="updateMovementEditPreview()"></div><p id="movementEditPreview" class="muted"></p><div class="field"><label>سبب التصحيح *</label><input id="movementEditReason" maxlength="500" placeholder="مثلاً: خطأ في وزن الطحين"></div><p class="muted" style="font-size:12px">يُحدَّث المخزون بالفارق فقط. يبقى تاريخ العملية وسعرها واسم المستلم والقسم كما هي، وتتغير تقارير تاريخ العملية حسب الكمية الصحيحة. إدخال صفر يلغي أثر الكمية مع بقاء السجل.</p><div id="movementEditStatus" class="error"></div><div class="modal-actions"><button class="edit-cancel" onclick="closeMovementEdit()">إلغاء</button><button id="movementEditSave" class="edit-save" onclick="saveMovementEdit()">حفظ التصحيح</button></div><h3>سجل التصحيحات</h3><div id="movementEditHistory" class="muted"></div></div></div>
 <div id="editProductModal" class="modal-backdrop" onclick="if(event.target===this)closeEditProduct()">
   <div class="edit-modal" dir="rtl">
     <h2>✏️ تعديل الصنف</h2>
@@ -975,6 +976,42 @@ async function disableProduct(id){ if(!roleAllowed('disable')){toast('ليس ل�
     toast('تم تعطيل الصنف ✓');await loadAll();
   }catch(e){alert('فشل تعطيل الصنف: '+String(e?.message||e));}
 }
+let movementEdit=null,movementEditBusy=false;
+async function openMovementEdit(table,id){
+ if(currentRole!=='admin'||movementEditBusy)return;
+ try{
+ const data=await api('rpc/correct_movement_v1',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({p_action:'get',p_table:table,p_id:id})});
+ movementEdit={...data,table,id};
+ $('movementEditTitle').textContent=(table==='stock_receipts'?'تصحيح استلام: ':'تصحيح صرف: ')+(data.product?.name||'الصنف');
+ $('movementEditOld').textContent=num(data.record.quantity)+' '+(data.product?.unit||'');
+ $('movementEditStock').textContent=num(data.stock)+' '+(data.product?.unit||'');
+ $('movementEditQuantity').value=data.record.quantity;$('movementEditReason').value='';$('movementEditStatus').textContent='';
+ const pending=JSON.parse(localStorage.getItem(movementEditKey())||'null');if(pending){$('movementEditQuantity').value=pending.p_quantity;$('movementEditReason').value=pending.p_reason;}
+ $('movementEditHistory').innerHTML=(data.history||[]).map(h=>'<div class="notice">'+'من '+num(h.old_quantity)+' إلى '+num(h.new_quantity)+' · '+esc(h.actor_name)+'<br>'+esc(h.reason)+' · '+esc(readableDate(h.created_at))+'</div>').join('')||'لا توجد تصحيحات سابقة.';
+ updateMovementEditPreview();$('movementEditModal').classList.add('show');
+ }catch(e){alert('تعذر فتح العملية: '+e.message);}
+}
+const movementEditKey=()=> 'sumer_movement_edit_'+currentUser.id+'_'+movementEdit.table+'_'+movementEdit.id;
+function updateMovementEditPreview(){if(!movementEdit)return;const n=Number($('movementEditQuantity').value),old=Number(movementEdit.record.quantity),delta=(n-old)*(movementEdit.table==='stock_receipts'?1:-1);$('movementEditPreview').textContent=Number.isFinite(n)&&n>=0?'الرصيد المتوقع بعد التصحيح: '+num(Number(movementEdit.stock)+delta)+' '+(movementEdit.product?.unit||''):'';}
+function closeMovementEdit(){if(!movementEditBusy)$('movementEditModal').classList.remove('show');}
+async function saveMovementEdit(){
+ if(!movementEdit||movementEditBusy||currentRole!=='admin')return;
+ const quantity=Number($('movementEditQuantity').value),reason=$('movementEditReason').value.trim(),status=$('movementEditStatus');
+ if($('movementEditQuantity').value.trim()===''||!Number.isFinite(quantity)||quantity<0||!reason){status.textContent='أدخل كمية غير سالبة وسبب التصحيح.';return;}
+ if(!confirm('حفظ التصحيح وتحديث رصيد المخزن بالفارق؟'))return;
+ const key=movementEditKey(),button=$('movementEditSave');movementEditBusy=true;button.disabled=true;
+ try{
+ const pending=JSON.parse(localStorage.getItem(key)||'null');
+ if(pending&&(pending.p_quantity!==quantity||pending.p_reason!==reason))throw Error('أكمل طلب التصحيح السابق بنفس كميته وسببه قبل تغييره.');
+ const request=pending||{p_action:'save',p_table:movementEdit.table,p_id:movementEdit.id,p_quantity:quantity,p_reason:reason,p_token:movementEdit.token,p_request_id:crypto.randomUUID()};
+ localStorage.setItem(key,JSON.stringify(request));
+ const result=await api('rpc/correct_movement_v1',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(request)});
+ if(!result?.success)throw Error('لم يصل تأكيد الحفظ');localStorage.removeItem(key);
+ $('movementEditModal').classList.remove('show');toast('تم تصحيح الكمية وتحديث المخزون ✓');await loadAll();
+ }catch(e){let code;try{code=JSON.parse(e.message).code}catch{}if(['22023','40001','42501','23503'].includes(code))localStorage.removeItem(key);status.textContent='تعذر الحفظ: '+e.message;}
+ finally{movementEditBusy=false;button.disabled=false;}
+}
+
 function renderMoves(el,limit=50){
   const source=movements.length ? movements : [
     ...issues.map(x=>({...x,type:'issue'})),
@@ -988,7 +1025,7 @@ function renderMoves(el,limit=50){
     const title=issue?'خروج من المخزن':'دخول بضاعة';
     const extra=[movementReceiver(x),x.department_name?'القسم: '+x.department_name:''].filter(Boolean).join(' · ');
     const q=Math.abs(movementQty(x));
-    return `<div class="notice"><div class="notice-row"><div class="ni">${issue?'📤':'📥'}</div><div><b class="${issue?'red':'green'}">${title}: ${esc(p?.name||x.product_name||x.name||'صنف')}</b><small>${issue?'−':'+'}${num(q)} ${esc(p?.unit||x.unit||'وحدة')} · ${movementDate(x).toLocaleString('ar-IQ')} ${extra?'· '+esc(extra):''}</small></div></div></div>`;
+    return `<div class="notice"><div class="notice-row"><div class="ni">${issue?'📤':'📥'}</div><div><b class="${issue?'red':'green'}">${title}: ${esc(p?.name||x.product_name||x.name||'صنف')}</b><small>${issue?'−':'+'}${num(q)} ${esc(p?.unit||x.unit||'وحدة')} · ${movementDate(x).toLocaleString('ar-IQ')} ${extra?'· '+esc(extra):''}</small>${currentRole==='admin'?'<button class="secondary" style="font-size:12px;padding:8px;margin-top:8px" onclick="openMovementEdit(\''+(issue?'stock_issues':'stock_receipts')+'\',\''+esc(x.id)+'\')">تعديل الكمية</button>':''}</div></div></div>`;
   }).join('');
 }
 
@@ -2178,6 +2215,7 @@ async function downloadBeforeRestore(id){
 </script>
 
 </html>
+
 
 
 
