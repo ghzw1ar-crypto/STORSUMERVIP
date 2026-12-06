@@ -111,9 +111,6 @@ body{min-height:100vh}
 #connectionPanel{display:none!important}
 @media(max-width:380px){.brand h1{font-size:25px}.stats{gap:6px}.statbox{padding:11px 5px}.actions{gap:7px}}
 
-/* ===== Backup V1 ===== */
-.backup-btn{width:100%;background:#23262b;color:#fff;border:1px solid var(--line);padding:13px;border-radius:14px;margin-top:9px}
-.backup-note{font-size:11px;color:var(--muted);line-height:1.7;margin-top:7px}
 
 
 .department-report-table th,.department-report-table td{padding:10px 8px;border-bottom:1px solid var(--line)}.department-report-table th{color:var(--muted);white-space:nowrap}
@@ -249,7 +246,6 @@ body{min-height:100vh}
 <button class="action" onclick="window.location.href='inventory-count.html'"><div class="ico">📋</div><b>الجرد الفعلي</b><small>مطابقة الكمية المسجلة مع الفعلية</small></button> 
 </div>
 
-  <button class="backup-btn" onclick="openBackup()">💾 نسخة احتياطية</button>
 <div class="section-title"><h2>الأصناف في المخزن</h2><button onclick="loadAll()">تحديث ↻</button></div>
   <div id="lowStockPanel" class="card hidden"></div>
   <div id="dashboardProducts" class="product-list"></div>
@@ -1829,238 +1825,13 @@ window.addEventListener('storage',event=>{
 });
 initAuth().then(ok=>{if(ok)loadConfig();});
 
-/* ===== Backup V1 ===== */
-function openBackup(){ if(!roleAllowed('backup')){toast('ليس لديك صلاحية النسخ الاحتياطي');return;}
-  const m=document.getElementById('backupModal');
-  if(m)m.classList.add('open');
-  const s=document.getElementById('backupStatus');
-  if(s)s.textContent='';
-  loadRestoreHistory();
-}
-function closeBackup(){
-  const m=document.getElementById('backupModal');
-  if(m)m.classList.remove('open');
-}
-function backupStamp(){
-  const d=new Date();
-  const pad=n=>String(n).padStart(2,'0');
-  return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}_${pad(d.getHours())}-${pad(d.getMinutes())}`;
-}
-function downloadBackup(data,raw=null){
-  const blob=new Blob([raw??JSON.stringify(data,null,2)],{type:'application/json;charset=utf-8'});
-  const url=URL.createObjectURL(blob);
-  const a=document.createElement('a');
-  a.href=url;
-  a.download=`SumerRest_Backup_${backupStamp()}.json`;
-  document.body.appendChild(a);a.click();a.remove();
-  setTimeout(()=>URL.revokeObjectURL(url),1000);
-}
-
-function arabicDigits(value){
-  return String(value??'').replace(/\d/g,d=>'٠١٢٣٤٥٦٧٨٩'[d]);
-}
 function readableDate(value){
   if(!value)return '—';
   const d=new Date(value);
   if(Number.isNaN(d.getTime()))return String(value);
   return d.toLocaleString('ar-IQ',{year:'numeric',month:'numeric',day:'numeric',hour:'numeric',minute:'2-digit',second:'2-digit'});
 }
-function moneyArabic(value){
-  return `${arabicDigits(Number(value||0).toLocaleString('en-US'))} د.ع`;
-}
-function makeReadableBackup(data){
-  const products=data.products||[], stock=data.stock||[], warehouses=data.warehouses||[];
-  const receipts=data.stock_receipts||[], issues=data.stock_issues||[];
-  let text='Sumer Rest — النسخة الاحتياطية المقروءة\n========================================\n\n';
-  text+='📦 الأصناف والمخزون\n----------------------------------------\n';
-  products.forEach(p=>{
-    const qty=stock.filter(s=>s.product_id===p.id).reduce((a,s)=>a+Number(s.quantity||0),0);
-    text+=`🥩 الصنف: ${p.name||'—'}\n🔢 الكمية: ${arabicDigits(qty)}\n💰 سعر الوحدة: ${moneyArabic(p.unit_price)}\n🏷️ الباركود: ${p.barcode||'—'}\n📦 الوحدة: ${p.unit||'—'}\n📂 التصنيف: ${p.category||'—'}\n⚠️ الحد الأدنى: ${arabicDigits(p.min_stock??0)}\n🟢 الحالة: ${p.active===false?'غير فعال':'فعال'}\n\n`;
-  });
-  text+='📥 عمليات الاستلام\n----------------------------------------\n';
-  receipts.forEach(x=>{
-    const p=products.find(p=>p.id===x.product_id), w=warehouses.find(w=>w.id===x.warehouse_id);
-    const q=Number(x.quantity||0), price=Number(x.unit_price_snapshot??p?.unit_price??0);
-    text+=`🥩 الصنف: ${p?.name||'—'}\n🔢 الكمية: ${arabicDigits(q)}\n💰 سعر الاستلام: ${moneyArabic(price)}\n💵 إجمالي الاستلام: ${moneyArabic(q*price)}\n🔄 العملية: استلام\n📌 السبب: ${x.reason||'—'}\n🏢 المخزن: ${w?.name||'—'}\n📝 ملاحظة: ${x.note||'لا يوجد'}\n🕐 الوقت: ${readableDate(x.created_at)}\n\n`;
-  });
-  text+='📤 عمليات الصرف\n----------------------------------------\n';
-  issues.forEach(x=>{
-    const p=products.find(p=>p.id===x.product_id), w=warehouses.find(w=>w.id===x.warehouse_id);
-    const q=Number(x.quantity||0), price=Number(x.unit_price_snapshot??p?.unit_price??0);
-    text+=`🥩 الصنف: ${p?.name||'—'}\n🔢 الكمية: ${arabicDigits(q)}\n💰 سعر الصرف: ${moneyArabic(price)}\n💵 إجمالي الصرف: ${moneyArabic(q*price)}\n🔄 العملية: صرف\n🏢 القسم: ${x.department_name||'غير محدد'}\n👤 المستلم: ${x.received_by_name||'—'}\n📌 السبب: ${x.reason||'—'}\n🏢 المخزن: ${w?.name||'—'}\n📝 ملاحظة: ${x.note||'لا يوجد'}\n🕐 الوقت: ${readableDate(x.created_at)}\n\n`;
-  });
-  return text;
-}
-function downloadReadableBackup(backup){
-  const blob=new Blob(['\ufeff'+makeReadableBackup(backup.data||{})],{type:'text/plain;charset=utf-8'});
-  const url=URL.createObjectURL(blob);
-  const a=document.createElement('a');
-  a.href=url;
-  a.download=`SumerRest_Backup_Readable_${backupStamp()}.txt`;
-  document.body.appendChild(a);a.click();a.remove();
-  setTimeout(()=>URL.revokeObjectURL(url),1000);
-}
-async function backupRpc(name,args={},rawBackup=null){
-  let body=JSON.stringify(args);
-  if(rawBackup!==null)body=body.slice(0,-1)+(Object.keys(args).length?',':'')+'"p_backup":'+rawBackup+'}';
-  const response=await sessionFetch('/rest/v1/rpc/'+name,{method:'POST',
-    headers:{'Content-Type':'application/json'},body});
-  const raw=await response.text();
-  if(!response.ok)throw new Error(raw||('HTTP '+response.status));
-  return {value:JSON.parse(raw),raw};
-}
-const BACKUP_TABLES=['products','warehouses','stock','stock_receipts','stock_issues'];
-const BACKUP_LABELS={products:'الأصناف',warehouses:'المخازن',stock:'سجلات المخزون',stock_receipts:'الاستلام',stock_issues:'الصرف'};
-let backupBusy=false,lastVerifiedBackup=null,restoreCandidate=null,restorePreview=null,restoreFileSequence=0;
-const pendingRestoreKey=()=> 'sumer_restore_v3_'+(currentUser?.id||'');
-function backupCountsText(counts){return BACKUP_TABLES.map(t=>BACKUP_LABELS[t]+': '+num(counts[t])).join('\n');}
-function checkBackupShape(backup){
-  if(!backup||backup.source!=='Sumer Rest Inventory'||!backup.data)throw new Error('الملف ليس نسخة احتياطية من نظام المخزن.');
-  for(const table of BACKUP_TABLES){
-    if(!Array.isArray(backup.data[table]))throw new Error('النسخة لا تحتوي جدول '+BACKUP_LABELS[table]);
-    if(backup.backup_version===3&&backup.counts?.[table]!==backup.data[table].length)throw new Error('عدد السجلات غير مطابق في '+BACKUP_LABELS[table]);
-    const ids=new Set();
-    for(const row of backup.data[table]){
-      if(!row||typeof row.id!=='string'||ids.has(row.id))throw new Error('سجلات مكررة أو غير صالحة في '+BACKUP_LABELS[table]);
-      ids.add(row.id);
-    }
-  }
-  if(backup.backup_version===3){
-    if(backup.scope!=='inventory_data'||backup.project_ref!==new URL(supabaseUrl).hostname.split('.')[0]||!/^[a-f0-9]{64}$/.test(backup.checksum||''))throw new Error('بيانات مصدر النسخة أو بصمتها غير صحيحة.');
-  }else if(backup.backup_version!==2)throw new Error('إصدار النسخة غير مدعوم.');
-  return backup;
-}
-function setBackupBusy(value){
-  backupBusy=value;
-  document.querySelectorAll('#backupModal button[data-backup-action],#restoreBackupFile').forEach(el=>el.disabled=value);
-}
-async function createBackup(){
-  if(backupBusy)return;
-  if(!roleAllowed('backup')){toast('النسخ الاحتياطي متاح للمدير فقط');return;}
-  const status=$('backupStatus'),actor=currentUser?.id;
-  setBackupBusy(true);lastVerifiedBackup=null;$('readableBackupBtn').classList.add('hidden');
-  try{
-    status.textContent='جاري تجهيز لقطة كاملة والتحقق من عدد السجلات…';
-    const result=await backupRpc('export_inventory_v3');
-    const backup=checkBackupShape(result.value);
-    if(!roleAllowed('backup')||currentUser?.id!==actor)throw new Error('انتهت صلاحية الوصول. سجل الدخول مجددًا.');
-    lastVerifiedBackup=backup;
-    downloadBackup(backup,result.raw);
-    $('readableBackupBtn').classList.remove('hidden');
-    status.textContent='تم التحقق من النسخة وبدأ تنزيل ملف JSON.\n'+backupCountsText(backup.counts)+'\nلا تشمل النسخة حسابات الدخول أو إعدادات النظام.';
-  }catch(e){status.textContent='تعذر إنشاء النسخة: '+String(e.message||e);}
-  finally{setBackupBusy(false);}
-}
-function downloadLastReadableBackup(){if(lastVerifiedBackup&&roleAllowed('backup'))downloadReadableBackup(lastVerifiedBackup);}
-function resetRestorePreview(){
-  restoreFileSequence++;restoreCandidate=null;restorePreview=null;
-  $('restorePreview').textContent='';$('restoreApplyBtn').classList.add('hidden');
-  $('restoreReplaceConfirm').checked=false;$('restoreConfirmation').value='';
-}
-async function previewBackupRestore(){
-  if(backupBusy||!roleAllowed('backup'))return;
-  resetRestorePreview();
-  const actor=currentUser?.id,sequence=restoreFileSequence,status=$('restoreStatus'),file=$('restoreBackupFile').files[0];
-  if(!file){status.textContent='اختر ملف JSON أولًا.';return;}
-  setBackupBusy(true);
-  try{
-    status.textContent='جاري فحص الملف؛ لم تتغير بيانات المخزن.';
-    const raw=(await file.text()).replace(/^\uFEFF/,'');
-    const backup=checkBackupShape(JSON.parse(raw));
-    if(sequence!==restoreFileSequence)return;
-    if(backup.backup_version!==3){
-      $('restorePreview').textContent='معاينة نسخة قديمة:\n'+backupCountsText(Object.fromEntries(BACKUP_TABLES.map(t=>[t,backup.data[t].length])));
-      status.textContent='يمكن عرض هذه النسخة القديمة، لكن لا يمكن إثبات اكتمالها. الاستعادة التلقائية تتطلب نسخة جديدة مكتملة.';return;
-    }
-    const preview=(await backupRpc('preview_inventory_restore_v3',{},raw)).value;
-    if(sequence!==restoreFileSequence||!roleAllowed('backup')||currentUser?.id!==actor)return;
-    if(!preview?.valid||preview.backup_checksum!==backup.checksum)throw new Error('لم يكتمل التحقق من النسخة.');
-    restoreCandidate={backup,raw};restorePreview=preview;
-    $('restorePreview').textContent='تاريخ النسخة: '+readableDate(backup.created_at)+'\n\nداخل النسخة:\n'+backupCountsText(preview.backup_counts)+'\n\nالبيانات الحالية:\n'+backupCountsText(preview.current_counts);
-    $('restoreApplyBtn').classList.remove('hidden');
-    status.textContent='المعاينة فقط؛ لم تتغير البيانات. للاستعادة راجع الأعداد ثم أكّد الاستبدال أدناه.';
-  }catch(e){status.textContent='تعذر اعتماد الملف: '+String(e.message||e);}
-  finally{setBackupBusy(false);}
-}
-async function applyBackupRestore(){
-  if(backupBusy||!roleAllowed('backup'))return;
-  const candidate=restoreCandidate,backup=candidate?.backup,preview=restorePreview,status=$('restoreStatus'),actor=currentUser?.id,key=pendingRestoreKey();
-  if(!backup||!preview){status.textContent='عاين الملف أولًا.';return;}
-  if(!$('restoreReplaceConfirm').checked||$('restoreConfirmation').value.trim()!=='استعادة'){
-    status.textContent='أكّد استبدال البيانات واكتب كلمة استعادة.';return;
-  }
-  if(!confirm('ستُستبدل بيانات المخزن الحالية ببيانات النسخة المختارة. هل تريد تنفيذ الاستعادة؟'))return;
-  setBackupBusy(true);
-  try{
-    const pending=JSON.parse(localStorage.getItem(key)||'null');
-    if(pending&&pending.checksum!==backup.checksum)throw new Error('توجد استعادة لم يتأكد تنفيذها لملف آخر. أعد اختيار ذلك الملف للتحقق منها أولًا.');
-    const request=pending||{id:crypto.randomUUID(),checksum:backup.checksum,expected_hash:preview.expected_hash};
-    localStorage.setItem(key,JSON.stringify(request));
-    status.textContent='جاري حفظ نسخة الحالة الحالية وتنفيذ الاستعادة…';
-    const result=(await backupRpc('restore_inventory_v3',{p_expected_hash:request.expected_hash,p_request_id:request.id,p_confirmation:'استعادة'},candidate.raw)).value;
-    if(!result?.success)throw new Error('لم يصل تأكيد الاستعادة.');
-    localStorage.removeItem(key);
-    if(currentUser?.id!==actor)return;
-    resetRestorePreview();
-    status.textContent='تمت الاستعادة بنجاح. نسخة البيانات السابقة محفوظة في سجل الاستعادة أدناه.';
-    await loadAll();await loadRestoreHistory();
-  }catch(e){
-    let code;try{code=JSON.parse(e.message).code}catch{}
-    if(['22023','40001','42501','23502','23503','23505','23514'].includes(code)){
-      localStorage.removeItem(key);restorePreview=null;$('restoreApplyBtn').classList.add('hidden');
-      status.textContent='لم تُنفذ الاستعادة. أعد المعاينة: '+e.message;
-    }else status.textContent='لم يتأكد تنفيذ الاستعادة. أعد المحاولة بنفس الملف؛ سيُتحقق من الطلب دون تكراره. '+String(e.message||e);
-  }finally{setBackupBusy(false);}
-}
-async function loadRestoreHistory(){
-  if(!roleAllowed('backup'))return;
-  const list=$('restoreHistory'),actor=currentUser?.id;
-  try{
-    const rows=(await backupRpc('restore_history_v3')).value;
-    if(currentUser?.id!==actor||!roleAllowed('backup'))return;
-    if(!Array.isArray(rows))throw new Error('تعذر قراءة السجل');
-    list.innerHTML=rows.length?rows.map(row=>'<button class="secondary" data-backup-action onclick="downloadBeforeRestore(\''+esc(row.id)+'\')">تنزيل نسخة ما قبل استعادة '+esc(readableDate(row.created_at))+'</button>').join(''):'لا توجد استعادة سابقة.';
-  }catch(e){list.textContent='تعذر تحميل سجل الاستعادة.';}
-}
-async function downloadBeforeRestore(id){
-  if(backupBusy||!roleAllowed('backup'))return;
-  const actor=currentUser?.id;
-  setBackupBusy(true);
-  try{
-    const result=await backupRpc('restore_history_v3',{p_restore_id:id});
-    const backup=checkBackupShape(result.value);
-    if(currentUser?.id!==actor||!roleAllowed('backup'))return;
-    downloadBackup(backup,result.raw);$('restoreStatus').textContent='بدأ تنزيل نسخة ما قبل الاستعادة. يمكن اختيارها ومعاينتها لاستعادة الحالة السابقة.';
-  }catch(e){$('restoreStatus').textContent='تعذر تنزيل النسخة السابقة: '+String(e.message||e);}
-  finally{setBackupBusy(false);}
-}
-
 </script>
-
-<!-- Backup V1: manual export, independent from stock operations -->
-<div id="backupModal" class="modal">
-  <div class="sheet" dir="rtl">
-    <button class="close" onclick="closeBackup()">إغلاق</button>
-    <h2>💾 النسخ الاحتياطي</h2>
-    <p class="muted">نسخة من جميع الأصناف والمخازن والكميات وحركات الصرف والاستلام. لا تشمل حسابات الدخول أو إعدادات النظام.</p>
-    <button class="primary" data-backup-action onclick="createBackup()">⬇️ إنشاء نسخة كاملة (JSON)</button>
-    <button id="readableBackupBtn" class="secondary hidden" data-backup-action onclick="downloadLastReadableBackup()">تنزيل نسخة عربية مقروءة</button>
-    <div id="backupStatus" class="backup-note" role="status" aria-live="polite" style="white-space:pre-line"></div>
-    <hr style="border:0;border-top:1px solid var(--line);margin:22px 0">
-    <h3>استعادة نسخة سابقة</h3>
-    <p class="backup-note">تعيد الاستعادة الأصناف والكميات وسجل الحركات إلى حالة النسخة المختارة، وتستبدل البيانات الحالية. تُحفظ نسخة من الحالة الحالية قبل التنفيذ.</p>
-    <div class="field"><label for="restoreBackupFile">ملف النسخة الاحتياطية</label><input id="restoreBackupFile" type="file" accept=".json,application/json" onchange="resetRestorePreview()"></div>
-    <button class="secondary" data-backup-action onclick="previewBackupRestore()">فحص الملف ومعاينة الأعداد</button>
-    <div id="restorePreview" class="backup-note" style="white-space:pre-line"></div>
-    <div class="field"><label style="display:flex;gap:8px;align-items:center"><input id="restoreReplaceConfirm" type="checkbox" style="width:auto">أوافق على استبدال بيانات المخزن الحالية ببيانات النسخة</label></div>
-    <div class="field"><label for="restoreConfirmation">اكتب «استعادة» للتأكيد بعد المعاينة</label><input id="restoreConfirmation" autocomplete="off"></div>
-    <button id="restoreApplyBtn" class="secondary danger hidden" data-backup-action onclick="applyBackupRestore()">تنفيذ الاستعادة</button>
-    <div id="restoreStatus" class="backup-note" role="status" aria-live="polite"></div>
-    <h3>نسخ ما قبل الاستعادة</h3>
-    <button class="secondary" data-backup-action onclick="loadRestoreHistory()">تحديث السجل</button>
-    <div id="restoreHistory" class="backup-note"></div>
-  </div>
-</div>
 
 <!-- PWA: تسجيل Service Worker بعد تحميل الصفحة، بدون التأثير على وظائف النظام الحالية -->
 <script>

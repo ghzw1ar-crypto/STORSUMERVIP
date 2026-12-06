@@ -7,7 +7,7 @@
 <div id="editor" class="card hidden"><h2 id="heading"></h2><div id="audit" class="muted"></div><p id="summary"></p>
 <label for="search">بحث بالاسم أو الباركود</label><input id="search" oninput="filterItems()" placeholder="البحث في أصناف الجلسة"><div id="items"></div>
 <div class="grid"><button id="save" data-action onclick="saveSession()">حفظ المسودة</button><button id="approve" data-action onclick="approveSession()">اعتماد التسوية — المدير</button><button id="cancel" class="danger" data-action onclick="cancelSession()">إلغاء الجلسة</button><button class="secondary" onclick="exportSession()">تصدير CSV</button><button class="secondary" onclick="printSession()">طباعة</button></div>
-<p class="muted">إذا حدث صرف أو استلام أو تعديل للصنف أثناء الجرد، سيُرفض الاعتماد ويلزم بدء جلسة جديدة وإعادة العد. أدخل صفرًا للأصناف غير الموجودة؛ الحقل الفارغ يعني أنها لم تُعد بعد. النسخة الاحتياطية للمخزون تشمل الكميات والحركات، ولا تشمل مسودات جلسات الجرد.</p></div>
+<p class="muted">إذا حدث صرف أو استلام أو تعديل للصنف أثناء الجرد، سيُرفض الاعتماد ويلزم بدء جلسة جديدة وإعادة العد. أدخل صفرًا للأصناف غير الموجودة؛ الحقل الفارغ يعني أنها لم تُعد بعد.</p></div>
 <div class="card"><h2>سجل الجلسات</h2><button class="secondary" data-action onclick="loadHistory()">تحديث السجل</button><p class="muted">آخر 50 جلسة؛ المدير يرى الجميع، وأمين المخزن يرى جلساته.</p><div id="history"></div></div>
 </main><script>
 const $=id=>document.getElementById(id),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
