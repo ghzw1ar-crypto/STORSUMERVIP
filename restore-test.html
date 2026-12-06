@@ -47,9 +47,15 @@ function cfg(){
   if(!url||!key) throw new Error('بيانات Supabase غير موجودة في هذا المتصفح. افتح موقع backup-test أولاً وتأكد أنه متصل.');
   return {url:url.replace(/\/$/,''),key};
 }
+function sessionToken(){
+ const session=JSON.parse(localStorage.getItem('sumer_auth_session')||'null');
+ if(!session?.access_token)throw new Error('سجل الدخول من الصفحة الرئيسية أولاً.');
+ return session.access_token;
+}
+
 function headers(){
   const {key}=cfg();
-  return {'apikey':key,'Authorization':'Bearer '+key,'Content-Type':'application/json'};
+  return {'apikey':key,'Authorization':'Bearer '+sessionToken(),'Content-Type':'application/json'};
 }
 async function inspect(){
   try{
@@ -91,10 +97,11 @@ async function restoreOne(){
     const {url}=cfg();
     const bs=(backupData.data.stock||[]).find(s=>s.product_id===target.id);
     const sr=await fetch(url+'/rest/v1/stock?id=eq.'+encodeURIComponent(bs.id),{
-      method:'PATCH',headers:headers(),body:JSON.stringify({quantity:bs.quantity,updated_at:new Date().toISOString()})
+      method:'PATCH',headers:{...headers(),Prefer:'return=representation'},body:JSON.stringify({quantity:bs.quantity,updated_at:new Date().toISOString()})
     });
     const body=await sr.text();
     if(!sr.ok) throw new Error('فشل الاستعادة: HTTP '+sr.status+' '+body);
+    if(!JSON.parse(body||'[]').length)throw new Error('لم يتم تحديث المخزون. الاستعادة متاحة للمدير فقط.');
     $('current').textContent=bs.quantity;
     $('status').innerHTML='<span class="ok">✓ تمت استعادة هذا السجل فقط بنجاح.</span>';
     $('restore').style.display='none';
