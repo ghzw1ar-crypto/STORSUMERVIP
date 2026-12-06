@@ -316,8 +316,14 @@ body{min-height:100vh}
       <b>الكمية المطلوب صرفها</b>
       <div class="qtybox"><button type="button" onclick="changeQty(-1)">−</button><input id="qty" type="number" min="1" step="1" inputmode="numeric" value="1" oninput="manualQtyChange()" aria-label="الكمية المطلوب صرفها"><button type="button" onclick="changeQty(1)">+</button></div>
       <div class="row"><span>المتبقي بعد الصرف</span><b id="remaining" class="green">—</b></div>
-      <div class="field"><label>اسم الشخص المستلم *</label><input id="receiver" autocomplete="off" placeholder="مثلاً: أحمد علي"></div>
-      <div class="field"><label for="issueDepartment">القسم *</label><select id="issueDepartment"><option value="">اختر القسم</option></select><button id="addDepartmentBtn" class="secondary hidden" type="button" onclick="addIssueDepartment()">+ إضافة قسم — المدير</button></div>
+      <div class="field"><label for="issueDepartment">القسم *</label><select id="issueDepartment" onchange="refreshRecipients()"><option value="">اختر القسم</option></select><button id="addDepartmentBtn" class="secondary hidden" type="button" onclick="addIssueDepartment()">+ إضافة قسم — المدير</button></div>
+      <div class="field"><label for="receiver">المستلم *</label><select id="receiver" disabled><option value="">اختر القسم أولًا</option></select>
+        <div id="recipientActions" class="hidden">
+          <button type="button" class="secondary" onclick="manageRecipient('add')">إضافة مستلم</button>
+          <button type="button" class="secondary" onclick="manageRecipient('rename')">تعديل الاسم المختار</button>
+          <button type="button" class="secondary" onclick="manageRecipient('toggle')">تعطيل أو تفعيل الاسم المختار</button>
+        </div>
+      </div>
       <div class="field"><label>سبب الصرف</label><select id="reason"><option>استخدام يومي</option><option>طلب قسم</option><option>تالف</option><option>أخرى</option></select></div>
       <div class="field"><label>ملاحظات</label><textarea id="notes" rows="2"></textarea></div>
       <button class="primary" onclick="confirmIssue()">✓ تأكيد الصرف</button>
@@ -1230,38 +1236,92 @@ async function loadIssueDepartments(){
  if(rows.some(x=>x.id===old))$('issueDepartment').value=old;
  $('addDepartmentBtn').classList.toggle('hidden',currentRole!=='admin');
 }
+let departmentRecipients=[], recipientRequest=0;
+async function refreshRecipients(selected=''){
+ const generation=++recipientRequest;
+ const department=$('issueDepartment').value, select=$('receiver');
+ departmentRecipients=[];select.disabled=true;
+ select.innerHTML='<option value="">'+(department?'جاري تحميل الأسماء…':'اختر القسم أولًا')+'</option>';
+ $('recipientActions').classList.toggle('hidden',currentRole!=='admin'||!department);
+ if(!department)return;
+ try{
+  const records=await api('rpc/manage_department_recipients',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({p_department_id:department})});
+  if(generation!==recipientRequest)return;
+  departmentRecipients=records;
+  select.innerHTML='<option value="">'+(records.length?'اختر المستلم':'لا توجد أسماء في هذا القسم')+'</option>'+
+    records.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.name)+(x.active?'':' (معطّل)')+'</option>').join('');
+  if(records.some(x=>x.id===selected))select.value=selected;
+  select.disabled=!records.length;
+ }catch(error){
+  if(generation===recipientRequest)select.innerHTML='<option value="">تعذر تحميل الأسماء. أعد اختيار القسم.</option>';
+ }
+}
+async function manageRecipient(action){
+ if(currentRole!=='admin')return;
+ const department=$('issueDepartment').value;
+ if(!department)return;
+ const selected=departmentRecipients.find(x=>x.id===$('receiver').value);
+ if(action!=='add'&&!selected){alert('اختر اسمًا أولًا.');return;}
+ const body={p_department_id:department};
+ if(selected&&action!=='add')body.p_id=selected.id;
+ if(action==='toggle'){
+  if(!confirm((selected.active?'تعطيل ':'إعادة تفعيل ')+selected.name+'؟'))return;
+  body.p_active=!selected.active;
+ }else{
+  const name=prompt(action==='add'?'اسم المستلم الجديد':'تعديل اسم المستلم',action==='add'?'':selected.name)?.trim();
+  if(!name)return;
+  body.p_name=name;
+ }
+ const buttons=[...$('recipientActions').querySelectorAll('button')];
+ buttons.forEach(button=>button.disabled=true);
+ try{
+  const rows=await api('rpc/manage_department_recipients',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  if($('issueDepartment').value===department)await refreshRecipients(body.p_id||rows.find(x=>x.name===body.p_name)?.id);
+  toast('تم حفظ قائمة المستلمين.');
+ }catch(error){
+  let detail;
+  try{detail=JSON.parse(error.message);}catch{}
+  alert(detail?.code==='23505'?'الاسم موجود مسبقًا في القسم.':(detail?.message||error.message));
+ }finally{buttons.forEach(button=>button.disabled=false);}
+}
+
 async function addIssueDepartment(){
  if(currentRole!=='admin')return;
  const name=prompt('اسم القسم الجديد:');if(name===null||!name.trim())return;
  const button=$('addDepartmentBtn');button.disabled=true;
  try{
   await api('rpc/inventory_departments_v1',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({p_name:name.trim()})});
-  await loadIssueDepartments();const added=issueDepartments.find(x=>x.name===name.trim());if(added)$('issueDepartment').value=added.id;
+  await loadIssueDepartments();const added=issueDepartments.find(x=>x.name===name.trim());if(added){$('issueDepartment').value=added.id;await refreshRecipients();}
   toast('تمت إضافة القسم ✓');
  }catch(e){alert('تعذر إضافة القسم: '+e.message)}finally{button.disabled=false;}
 }
-async function confirmIssue(){
+async function confirmIssue(resume=false){
  if(issueSaving)return;
  if(!roleAllowed('issue')){toast('ليس لديك صلاحية الصرف');return;}
- const receiver=$('receiver').value.trim(),department=$('issueDepartment').value;
- if(!receiver){alert('اكتب اسم الشخص المستلم');return;}
- if(!department||!issueDepartments.some(x=>x.id===department)){alert('اختر القسم من القائمة');return;}
+ const department=$('issueDepartment').value;
+ const recipient=departmentRecipients.find(x=>x.id===$('receiver').value&&x.active);
+ if(!resume){
+  if(!department||!issueDepartments.some(x=>x.id===department)){alert('اختر القسم من القائمة');return;}
+  if(!recipient){alert('اختر مستلمًا فعالًا من القسم');return;}
+ }
  if(!product||!stockRow){alert('حدد الصنف أولًا');return;}
- if(!Number.isFinite(qty)||qty<=0||(qty>Number(stockRow.quantity)&&!localStorage.getItem(pendingDepartmentIssueKey()))){alert('الكمية غير صحيحة');return;}
+ if(!Number.isFinite(qty)||qty<=0||(!resume&&qty>Number(stockRow.quantity))){alert('الكمية غير صحيحة');return;}
  const btn=document.querySelector('#itemView .primary'),key=pendingDepartmentIssueKey();
  issueSaving=true;if(btn){btn.disabled=true;btn.textContent='جاري تسجيل الصرف…';}
  try{
-  const payload={p_warehouse_id:stockRow.warehouse_id,p_product_id:product.id,p_quantity:Number(qty),p_received_by_name:receiver,p_department_id:department,p_reason:$('reason').value||null,p_note:$('notes').value.trim()||null};
   const pending=JSON.parse(localStorage.getItem(key)||'null');
-  if(pending&&JSON.stringify(pending.payload)!==JSON.stringify(payload))throw Error('توجد عملية صرف لم يتأكد حفظها. استخدم استكمال الصرف السابق قبل تسجيل عملية جديدة.');
-  const request=pending||{id:crypto.randomUUID(),payload};localStorage.setItem(key,JSON.stringify(request));
-  const result=await api('rpc/issue_stock_to_department_v1',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({p_request_id:request.id,...request.payload})});
+  if(!resume&&pending)throw Error('استكمل عملية الصرف المعلقة من شاشة الصرف أولًا.');
+  if(resume&&!pending)throw Error('لا توجد عملية صرف معلقة.');
+  const request=pending||{id:crypto.randomUUID(),payload:{p_warehouse_id:stockRow.warehouse_id,p_product_id:product.id,p_quantity:Number(qty),p_recipient_id:recipient.id,p_department_id:department,p_reason:$('reason').value||null,p_note:$('notes').value.trim()||null}};
+  localStorage.setItem(key,JSON.stringify(request));
+  const endpoint=request.payload.p_recipient_id?'issue_to_recipient':'issue_stock_to_department_v1';
+  const result=await api('rpc/'+endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({p_request_id:request.id,...request.payload})});
   if(!result?.success)throw Error('لم يصل تأكيد الصرف.');localStorage.removeItem(key);
   $('itemView').classList.add('hidden');$('successView').classList.remove('hidden');
   $('doneName').textContent=product.name;$('doneQty').textContent=num(qty)+' '+product.unit;
   $('doneTotal').textContent=money(Number(qty)*Number(product.unit_price||0));
   $('doneRemaining').textContent=result.remaining===undefined?'تم تأكيد الصرف السابق':num(result.remaining)+' '+product.unit;
-  $('doneReceiver').textContent=receiver;$('doneDepartment').textContent=result.department;
+  $('doneReceiver').textContent=result.recipient_name||request.payload.p_received_by_name;$('doneDepartment').textContent=result.department;
   $('doneTime').textContent=new Date().toLocaleString('ar-IQ',{timeZone:'Asia/Baghdad'});
   toast(result.replayed?'تم تأكيد الصرف السابق دون تكراره ✓':'تم تسجيل الصرف للمستلم والقسم ✓');await loadAll();
  }catch(e){
@@ -1280,13 +1340,13 @@ async function resumeDepartmentIssue(){
  stockRow=stock.find(x=>String(x.product_id)===p.p_product_id&&String(x.warehouse_id)===p.p_warehouse_id);
  if(!product||!stockRow)throw Error('الصنف السابق غير متاح. راجع سجل العمليات قبل المتابعة.');
  qty=p.p_quantity;
- $('receiver').value=p.p_received_by_name;$('issueDepartment').value=p.p_department_id;$('reason').value=p.p_reason||'استخدام يومي';$('notes').value=p.p_note||'';
+ $('issueDepartment').value=p.p_department_id;
  // Checking the persisted request can replay a successful issue even if current stock is now smaller.
- await confirmIssue();
+ await confirmIssue(true);
  }catch(e){alert(e.message);}
 }
 
-function resetIssue(){if(issueSaving)return;$('receiver').value='';$('issueDepartment').value='';$('notes').value='';stopScanner();$('scanView').classList.remove('hidden');$('itemView').classList.add('hidden');$('successView').classList.add('hidden');$('scanError').textContent='';if($('manualBarcode'))$('manualBarcode').value='';if($('issueNameSearch'))$('issueNameSearch').value='';if($('issueSearchResults'))$('issueSearchResults').innerHTML='';product=null;stockRow=null;qty=1}
+function resetIssue(){if(issueSaving)return;$('issueDepartment').value='';refreshRecipients();$('notes').value='';stopScanner();$('scanView').classList.remove('hidden');$('itemView').classList.add('hidden');$('successView').classList.add('hidden');$('scanError').textContent='';if($('manualBarcode'))$('manualBarcode').value='';if($('issueNameSearch'))$('issueNameSearch').value='';if($('issueSearchResults'))$('issueSearchResults').innerHTML='';product=null;stockRow=null;qty=1}
 
 function ean13Checksum(first12){
   const d=String(first12).replace(/\D/g,'').slice(0,12).padStart(12,'0');
@@ -1492,7 +1552,7 @@ function getReportRange(period){
 let reportRequestId=0;
 async function fetchReportRows(table,from,to,snapshot,isCurrent){
   const rows=[];let cursor=null;
-  const fields='id,warehouse_id,product_id,quantity,note,created_at,unit_price_snapshot,product:products(id,name,unit,unit_price)'+(table==='stock_issues'?',received_by_name,department_name,reason':'');
+  const fields='id,warehouse_id,product_id,quantity,note,created_at,unit_price_snapshot,product:products(id,name,unit,unit_price)'+(table==='stock_issues'?',received_by_name,recipient_id,department_name,reason':'');
   while(isCurrent()){
     const params=new URLSearchParams({select:fields,order:'created_at.asc,id.asc',limit:'200'});
     params.append('created_at','gte.'+from.toISOString());
@@ -1546,11 +1606,16 @@ function summarizeDepartments(issues){
   if(name){group=groups.get(name);if(!group){group={name,count:0,value:0,products:new Set(),recipients:new Map()};groups.set(name,group);}}
   else group=unassigned;
   const receiver=String(issue.received_by_name||'').trim()||'اسم غير مسجل';
-  const recipient=group.recipients.get(receiver)||{name:receiver,count:0,value:0,products:new Map()};
+  const recipientKey=issue.recipient_id?'id:'+issue.recipient_id:'legacy:'+receiver;
+  const recipient=group.recipients.get(recipientKey)||{name:receiver,count:0,value:0,products:new Map()};
+  if(String(issue.created_at||'')>=String(recipient.lastIssuedAt||'')){
+    recipient.name=receiver;
+    recipient.lastIssuedAt=issue.created_at;
+  }
   const itemKey=String(issue.product_id||p?.name||'unknown')+'|'+String(p?.unit||'وحدة');
   const item=recipient.products.get(itemKey)||{name:p?.name||'صنف غير معروف',unit:p?.unit||'وحدة',quantity:0,value:0};
   item.quantity+=Number(issue.quantity||0);item.value+=value;recipient.products.set(itemKey,item);
-  recipient.count++;recipient.value+=value;group.recipients.set(receiver,recipient);
+  recipient.count++;recipient.value+=value;group.recipients.set(recipientKey,recipient);
   group.count++;group.value+=value;group.products.add(issue.product_id);total+=value;
  }
  const recipients=group=>[...group.recipients.values()].sort((a,b)=>b.value-a.value||a.name.localeCompare(b.name,'ar')).map(r=>({...r,products:[...r.products.values()].sort((a,b)=>b.value-a.value||a.name.localeCompare(b.name,'ar'))}));
@@ -2276,6 +2341,7 @@ async function downloadBeforeRestore(id){
 </script>
 
 </html>
+
 
 
 
