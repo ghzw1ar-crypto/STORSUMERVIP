@@ -232,7 +232,7 @@ body{min-height:100vh}
     </div>
     <div class="stock-value-main" id="currentStockValue">0 د.ع</div>
     <div class="stock-value-meta">
-      <span>📦 الكمية الإجمالية: <b id="currentStockQty">0</b></span>
+      <span>📦 الكميات حسب الوحدة: <b id="currentStockQty">0</b></span>
       <span>🧾 الأصناف المحتسبة: <b id="currentStockItems">0</b></span>
     </div>
   </div>
@@ -310,7 +310,7 @@ body{min-height:100vh}
     </div>
     <div class="card">
       <b>الكمية المطلوب صرفها</b>
-      <div class="qtybox"><button type="button" onclick="changeQty(-1)">−</button><input id="qty" type="number" min="1" step="1" inputmode="numeric" value="1" oninput="manualQtyChange()" aria-label="الكمية المطلوب صرفها"><button type="button" onclick="changeQty(1)">+</button></div>
+      <div class="qtybox"><button type="button" onclick="changeQty(-1)">−</button><input id="qty" type="number" min="0" step="any" inputmode="decimal" value="1" oninput="manualQtyChange()" aria-label="الكمية المطلوب صرفها"><button type="button" onclick="changeQty(1)">+</button></div>
       <div class="row"><span>المتبقي بعد الصرف</span><b id="remaining" class="green">—</b></div>
       <div class="field"><label for="issueDepartment">القسم *</label><select id="issueDepartment" onchange="refreshRecipients()"><option value="">اختر القسم</option></select><button id="addDepartmentBtn" class="secondary hidden" type="button" onclick="addIssueDepartment()">+ إضافة قسم — المدير</button></div>
       <div class="field"><label for="receiver">المستلم *</label><select id="receiver" disabled><option value="">اختر القسم أولًا</option></select>
@@ -737,11 +737,22 @@ async function loadWarehouses(){
   warehouses=await api('warehouses?select=id,name&limit=100');
   selectedWarehouse=warehouses.find(w=>/sumer|رئيس|رئيسي|main/i.test(String(w.name)))||warehouses[0]||null;
 }
+async function loadInventoryRows(table,fields){
+  const rows=[];
+  let lastId=null;
+  const query=table+'?select='+fields+'&order=id.asc&limit=500';
+  while(true){
+    const page=await api(query+(lastId?'&id=gt.'+encodeURIComponent(lastId):''));
+    if(!page.length)return rows;
+    rows.push(...page);
+    lastId=page.at(-1).id;
+  }
+}
 async function loadProducts(){
-  products=await api('products?select=id,name,barcode,unit,category,active,unit_price,min_stock&active=eq.true&limit=1000');
+  products=await loadInventoryRows('products','id,name,barcode,unit,category,active,unit_price,min_stock');
 }
 async function loadStock(){
-  stock=await api('stock?select=id,warehouse_id,product_id,quantity,updated_at&limit=5000');
+  stock=await loadInventoryRows('stock','id,warehouse_id,product_id,quantity,updated_at');
 }
 async function loadIssues(){
   issues=await api('stock_issues?select=id,warehouse_id,product_id,quantity,received_by_name,department_name,reason,note,created_at,unit_price_snapshot&order=created_at.desc&limit=500');
@@ -823,20 +834,22 @@ function renderCurrentStockValue(){
   const itemsEl=$('currentStockItems');
   if(!valueEl||!qtyEl||!itemsEl)return;
 
-  let totalValue=0,totalQty=0,countedItems=0;
+  let totalValue=0,countedItems=0;
+  const units=new Map();
   products.forEach(p=>{
     const s=warehouseStock(p.id);
     const q=Number(s?.quantity||0);
     const price=Number(p?.unit_price||0);
     if(q!==0){
       countedItems++;
-      totalQty+=q;
+      const unit=p.unit||'وحدة';
+      units.set(unit,(units.get(unit)||0)+q);
       totalValue+=q*price;
     }
   });
 
   valueEl.textContent=money(totalValue);
-  qtyEl.textContent=num(totalQty);
+  qtyEl.textContent=reportUnitText(units);
   itemsEl.textContent=num(countedItems);
 }
 
@@ -855,7 +868,7 @@ function renderLowStockAlerts(){
   const panel=$('lowStockPanel');
   if(!panel)return;
 
-  const low=products.map(p=>{
+  const low=products.filter(p=>p.active).map(p=>{
     const s=warehouseStock(p.id);
     const q=Number(s?.quantity||0);
     const min=Number(p.min_stock||0);
@@ -900,8 +913,8 @@ function renderLowStockAlerts(){
 function renderDashboard(){
   renderLowStockAlerts();
   const list=$('dashboardProducts');let visible=products.map(p=>({p,s:warehouseStock(p.id)})).filter(x=>x.s&&Number(x.s.quantity)>0);
-  $('totalProducts').textContent=num(products.length);
-  $('lowCount').textContent=num(products.filter(p=>{const s=warehouseStock(p.id);return s&&Number(s.quantity)<=Number(p.min_stock||0)}).length);
+  $('totalProducts').textContent=num(products.filter(p=>p.active).length);
+  $('lowCount').textContent=num(products.filter(p=>{const s=warehouseStock(p.id);return p.active&&s&&Number(s.quantity)<=Number(p.min_stock||0)}).length);
   $('todayMoves').textContent=num((movements.length?movements:issues.map(x=>({...x,type:'issue'})).concat(receipts.map(x=>({...x,type:'receive'})))).filter(x=>isToday(movementDate(x))).length);
   if(!visible.length){list.innerHTML='<div class="empty">لا توجد أصناف بكمية في المخزن.</div>'}else{
     list.innerHTML=visible.slice(0,12).map(({p,s})=>productCard(p,s)).join('');
@@ -910,24 +923,24 @@ function renderDashboard(){
 }
 function productCard(p,s){
   const q=Number(s?.quantity||0),min=Number(p.min_stock||0),low=q<=min;
-  return `<div class="product ${low?'low':'ok'}"><div><div class="name">${esc(p.name)}</div><div class="meta">${esc(p.barcode||'بدون باركود')} · ${esc(p.unit||'وحدة')} · ${money(p.unit_price)}</div></div><div class="qty"><strong>${num(q)}</strong><small>${esc(p.unit||'وحدة')}</small></div></div>`;
+  return `<div class="product ${low?'low':'ok'}"><div><div class="name">${esc(p.name)}${p.active?'':' <small class="muted">· معطّل</small>'}</div><div class="meta">${esc(p.barcode||'بدون باركود')} · ${esc(p.unit||'وحدة')} · ${money(p.unit_price)}</div></div><div class="qty"><strong>${num(q)}</strong><small>${esc(p.unit||'وحدة')}</small></div></div>`;
 }
 function renderInventory(){
   const q=($('inventorySearch')?.value||'').trim().toLowerCase();
   const list=$('inventoryList');if(!list)return;
-  const arr=products.map(p=>({p,s:warehouseStock(p.id)})).filter(({p})=>!q||String(p.name||'').toLowerCase().includes(q)||String(p.barcode||'').includes(q));
+  const arr=products.map(p=>({p,s:warehouseStock(p.id)})).filter(({p,s})=> (p.active||Number(s?.quantity||0)!==0) && (!q||String(p.name||'').toLowerCase().includes(q)||String(p.barcode||'').includes(q)));
   if(!arr.length){list.innerHTML='<div class="empty">لا توجد نتائج.</div>';return}
   list.innerHTML=arr.map(({p,s})=>{
     const qv=Number(s?.quantity||0),min=Number(p.min_stock||0),low=qv<=min;
     return `<div class="inventory-card ${low?'low':'ok'}">
       <div class="product" style="border:0;padding:0;background:transparent">
-        <div><div class="name">${esc(p.name)}</div><div class="meta">${esc(p.barcode||'بدون باركود')} · ${esc(p.unit||'وحدة')} · ${money(p.unit_price)}</div></div>
+        <div><div class="name">${esc(p.name)}${p.active?'':' <small class="muted">· معطّل</small>'}</div><div class="meta">${esc(p.barcode||'بدون باركود')} · ${esc(p.unit||'وحدة')} · ${money(p.unit_price)}</div></div>
         <div class="qty"><strong>${num(qv)}</strong><small>${esc(p.unit||'وحدة')}</small></div>
       </div>
-      <div class="product-actions">
+      ${p.active&&roleAllowed('edit')?`<div class="product-actions">
         <button class="edit-btn" onclick="openEditProduct('${p.id}')">✏️ تعديل</button>
         <button class="disable-btn" onclick="disableProduct('${p.id}')">🗑️ تعطيل</button>
-      </div>
+      </div>`:''}
     </div>`;
   }).join('');
 }
@@ -991,12 +1004,17 @@ async function saveEditProduct(){
 
 async function disableProduct(id){ if(!roleAllowed('disable')){toast('ليس لديك صلاحية تعطيل الأصناف');return;}
   const p=productById(id);
-  if(!p)return;
-  if(!confirm('تعطيل الصنف «'+p.name+'»؟\nلن يظهر في الصرف أو قائمة الأصناف، ولن نحذف سجل حركاته.'))return;
+  if(!p?.active)return;
+  if(!confirm('تعطيل الصنف «'+p.name+'»؟'))return;
   try{
-    await api('products?id=eq.'+encodeURIComponent(id),{method:'PATCH',headers:{'Prefer':'return=minimal','Content-Type':'application/json'},body:JSON.stringify({active:false})});
+    const rows=await api('products?id=eq.'+encodeURIComponent(id)+'&active=eq.true',{method:'PATCH',headers:{'Prefer':'return=representation','Content-Type':'application/json'},body:JSON.stringify({active:false})});
+    if(!rows.length)throw Error('تعذر تأكيد تعطيل الصنف. حدّث الصفحة وحاول مرة ثانية.');
     toast('تم تعطيل الصنف ✓');await loadAll();
-  }catch(e){alert('فشل تعطيل الصنف: '+String(e?.message||e));}
+  }catch(error){
+    let detail;
+    try{detail=JSON.parse(error.message);}catch{}
+    alert(detail?.message||error.message);
+  }
 }
 let movementEdit=null,movementEditBusy=false;
 async function openMovementEdit(table,id){
@@ -1059,7 +1077,7 @@ function renderNotifications(){
   const all=source.sort((a,b)=>movementDate(b)-movementDate(a)).slice(0,100);
   const lowCount=products.filter(p=>{
     const s=warehouseStock(p.id);
-    return s && Number(s.quantity||0)<=Number(p.min_stock||0);
+    return p.active && s && Number(s.quantity||0)<=Number(p.min_stock||0);
   }).length;
   $('badge').textContent=num(Math.min(all.length+lowCount,99));
   renderMoves($('notificationsList'),100);
@@ -1151,7 +1169,7 @@ function searchIssueProduct(){
   if(!box)return;
   if(!q){box.innerHTML='';return}
   const arr=products.map(p=>({p,s:warehouseStock(p.id)}))
-    .filter(({p,s})=>s && Number(s.quantity)>0 && (String(p.name||'').toLowerCase().includes(q) || String(p.barcode||'').includes(q)))
+    .filter(({p,s})=>p.active && s && Number(s.quantity)>0 && (String(p.name||'').toLowerCase().includes(q) || String(p.barcode||'').includes(q)))
     .slice(0,12);
   if(!arr.length){box.innerHTML='<div class="empty">ماكو صنف مطابق أو ماكو كمية بالمخزن.</div>';return}
   box.innerHTML=arr.map(({p,s})=>`<button class="action" style="width:100%;text-align:right;margin-bottom:8px" onclick="selectIssueProduct('${p.id}')"><div><b>${esc(p.name)}</b><small>${esc(p.barcode||'بدون باركود')} · المتوفر ${num(s.quantity)} ${esc(p.unit||'وحدة')} · ${money(p.unit_price)}</small></div></button>`).join('');
@@ -1159,8 +1177,8 @@ function searchIssueProduct(){
 async function selectIssueProduct(id){
   const p=productById(id);
   const s=warehouseStock(id);
-  if(!p||!s||Number(s.quantity)<=0){$('scanError').textContent='الصنف غير موجود أو لا توجد كمية في المخزن.';return}
-  stopScanner();product=p;stockRow=s;qty=Math.min(1,Number(s.quantity));
+  if(!p?.active||!s||Number(s.quantity)<=0){$('scanError').textContent='الصنف غير موجود أو لا توجد كمية في المخزن.';return}
+  stopScanner();product=p;stockRow=s;qty=initialIssueQuantity(p,Number(s.quantity));
   $('itemName').textContent=p.name;$('itemBarcode').textContent=p.barcode||'بدون باركود';
   $('itemAvailable').textContent=num(s.quantity)+' '+(p.unit||'وحدة');$('itemPrice').textContent=money(p.unit_price);
   renderIssueQty();$('scanView').classList.add('hidden');$('itemView').classList.remove('hidden');
@@ -1192,7 +1210,7 @@ async function lookupBarcode(code,isCurrent=()=>true){
       $('scanError').textContent='تمت قراءة باركود '+found.name+'، والرصيد المتاح للصرف صفر.';
       return false;
     }
-    product=found;stockRow=balance;qty=Math.min(1,Number(balance.quantity));
+    product=found;stockRow=balance;qty=initialIssueQuantity(found,Number(balance.quantity));
     $('itemName').textContent=product.name;$('itemBarcode').textContent=product.barcode||code;
     $('itemAvailable').textContent=num(stockRow.quantity)+' '+product.unit;
     $('itemPrice').textContent=money(product.unit_price);
@@ -1204,22 +1222,35 @@ async function lookupBarcode(code,isCurrent=()=>true){
     return false;
   }
 }
-function changeQty(n){
-  const max=Number(stockRow?.quantity||1);
-  qty=Math.max(1,Math.min(max,Number(qty||1)+n));
+function issueUsesWholeUnits(item){
+  return ['حبة','كرتون','كيس','علبة','صندوق'].includes(item?.unit?.trim());
+}
+function initialIssueQuantity(item,balance){
+  return issueUsesWholeUnits(item)&&balance<1?0:Math.min(1,balance);
+}
+function changeQty(direction){
+  const whole=issueUsesWholeUnits(product);
+  const max=whole?Math.floor(Number(stockRow?.quantity||0)):Number(stockRow?.quantity||0);
+  const step=whole?1:0.5;
+  const value=Number($('qty').value)||0;
+  const next=Number((value+direction*step).toPrecision(15));
+  qty=Math.min(max,Math.max(Math.min(step,max),whole?Math.floor(next):next));
   renderIssueQty();
 }
 function manualQtyChange(){
-  const max=Number(stockRow?.quantity||1);
-  let value=parseInt($('qty').value,10);
-  if(!Number.isFinite(value)) return;
-  qty=Math.max(1,Math.min(max,value));
-  renderIssueQty();
-}
-function renderIssueQty(){
   const input=$('qty');
-  if(input) input.value=String(qty);
-  $('remaining').textContent=num(Math.max(0,Number(stockRow?.quantity||0)-qty))+' '+(product?.unit||'وحدة');
+  qty=input.value===''||input.validity.badInput?NaN:Number(input.value);
+  renderIssueQty(false);
+}
+function renderIssueQty(updateInput=true){
+  const input=$('qty');
+  const whole=issueUsesWholeUnits(product);
+  input.step=whole?'1':'any';
+  input.inputMode=whole?'numeric':'decimal';
+  if(updateInput)input.value=qty>0?String(qty):'';
+  const balance=Number(stockRow?.quantity||0);
+  const valid=Number.isFinite(qty)&&qty>0&&qty<=balance&&(!whole||Number.isInteger(qty));
+  $('remaining').textContent=valid?num(Number((balance-qty).toPrecision(15)))+' '+(product?.unit||'وحدة'):'—';
 }
 let issueDepartments=[],issueSaving=false;
 const pendingDepartmentIssueKey=actor=>'sumer_department_issue_v1_'+actor;
@@ -1314,7 +1345,8 @@ async function confirmIssue(resume=false){
    if(!department||!issueDepartments.some(x=>x.id===department)){alert('اختر القسم من القائمة');return;}
    if(!recipient){alert('اختر مستلمًا فعالًا من القسم');return;}
    if(!product||!stockRow){alert('حدد الصنف أولًا');return;}
-   if(!Number.isFinite(qty)||qty<=0||qty>Number(stockRow.quantity)){alert('الكمية غير صحيحة');return;}
+   if(!Number.isFinite(qty)||qty<=0||qty>Number(stockRow.quantity)){alert('أدخل كمية موجبة ضمن الرصيد المتاح.');return;}
+   if(issueUsesWholeUnits(product)&&!Number.isInteger(qty)){alert('أدخل عددًا صحيحًا لهذه الوحدة.');return;}
    unitPrice=product.unit_price;
    request={
     id:crypto.randomUUID(),
