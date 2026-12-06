@@ -939,7 +939,7 @@ function showScreen(id){
   document.querySelectorAll('.nav').forEach(n=>n.classList.remove('active'));
   if(id==='dashboard')$('navDashboard').classList.add('active');
   if(id==='issue')resetIssue();
-  if(id==='receive')resetReceive(false);
+  if(id==='receive'){resetReceive(false);restorePendingReceipt();}
   if(id==='inventory')renderInventory();
   if(id==='report')loadSelectedReport();
   if(id==='notifications')renderNotifications();
@@ -1190,75 +1190,81 @@ function previewReceiveBarcode(){
 function generateReceiveBarcode(){
   const code=generateEAN13();$('receiveBarcode').value=code;renderBarcodeInto('receiveBarcodePreview',code);toast('تم توليد باركود جديد ✓');
 }
-async function saveReceipt(){ if(!roleAllowed('receive')){toast('ليس لديك صلاحية الاستلام');return;}
-  const name=$('receiveName').value.trim();let barcode=$('receiveBarcode').value.trim().replace(/\D/g,'');
-  const unit=$('receiveUnit').value,category=$('receiveCategory').value.trim()||null,quantity=Number($('receiveQty').value),price=Number($('receivePrice').value),minStock=Number($('receiveMin').value||0),note=$('receiveNote').value.trim()||null;
-  if(!name||quantity<=0||price<0){$('receiveStatus').textContent='أكمل اسم الصنف والكمية والسعر.';return}
-  if(!barcode)barcode=generateEAN13();
-  if(barcode.length<8||barcode.length>14){$('receiveStatus').textContent='الباركود يجب أن يكون من 8 إلى 14 رقم.';return}
-  $('receiveBarcode').value=barcode;renderBarcodeInto('receiveBarcodePreview',barcode);$('receiveStatus').textContent='جاري الحفظ…';
+let receiptSaving=false;
+const pendingReceiptKey=()=> 'sumer_pending_receipt_v1_'+(currentUser?.id||'');
+function restorePendingReceipt(){
   try{
-    const existing=await api('products?select=id,name,barcode,unit,category,min_stock,unit_price,active&barcode=eq.'+encodeURIComponent(barcode)+'&limit=1');
-    let prod;
-    if(existing.length){
-      const upd=await api('products?id=eq.'+existing[0].id,{method:'PATCH',headers:{'Prefer':'return=representation','Content-Type':'application/json'},body:JSON.stringify({name,unit,category,min_stock:minStock,unit_price:price,active:true})});
-      prod=upd[0];
-    }else{
-      const ins=await api('products',{method:'POST',headers:{'Prefer':'return=representation','Content-Type':'application/json'},body:JSON.stringify({name,barcode,unit,category,min_stock:minStock,unit_price:price,active:true})});
-      prod=ins[0];
-    }
-    if(!selectedWarehouse)await loadWarehouses();
-    if(!selectedWarehouse)throw new Error('NO_WAREHOUSE');
-    // تحديث المخزون مباشرة من الواجهة لضمان عدم بقاء الكمية = 0.
-    // نقرأ سجل المخزون الحالي ثم نزيد عليه الكمية المستلمة.
-    const current=await api('stock?select=id,warehouse_id,product_id,quantity&warehouse_id=eq.'+encodeURIComponent(selectedWarehouse.id)+'&product_id=eq.'+encodeURIComponent(prod.id)+'&limit=1');
-    if(current.length){
-      const newQty=Number(current[0].quantity||0)+quantity;
-      await api('stock?id=eq.'+encodeURIComponent(current[0].id),{method:'PATCH',headers:{'Prefer':'return=representation','Content-Type':'application/json'},body:JSON.stringify({quantity:newQty,updated_at:new Date().toISOString()})});
-    }else{
-      await api('stock',{method:'POST',headers:{'Prefer':'return=representation','Content-Type':'application/json'},body:JSON.stringify({warehouse_id:selectedWarehouse.id,product_id:prod.id,quantity:quantity})});
-    }
-    // تسجيل حركة الدخول يجب أن ينجح فعلياً قبل إظهار رسالة النجاح.
-    // بعدها نرسل إشعار Telegram كخطوة مستقلة حتى لا تختفي أخطاء الإشعار داخل عملية الحفظ.
-    let receiptWarning='';
-    const receiptPayload={
-      warehouse_id:selectedWarehouse.id,
-      product_id:prod.id,
-      quantity:quantity,
-      note:note,
-      unit_price_snapshot:price
-    };
-
-    const savedReceipt=await api('stock_receipts',{
-      method:'POST',
-      headers:{'Prefer':'return=representation','Content-Type':'application/json'},
-      body:JSON.stringify(receiptPayload)
-    });
-    if(!Array.isArray(savedReceipt) || !savedReceipt.length){
-      throw new Error('تعذر تسجيل حركة الدخول في سجل العمليات. لم يتم اعتماد العملية.');
-    }
-
-    // إشعار Telegram مستقل عن الحفظ. إذا فشل الإرسال تبقى العملية محفوظة
-    // ويظهر للمستخدم تنبيه واضح بدلاً من اعتبارها ناجحة بالكامل.
-    const telegramSent=await sendMovementTelegram('stock_receipts',{
-      ...receiptPayload,
-      created_at:savedReceipt[0]?.created_at||new Date().toISOString(),
-      product_name:name,
-      unit:unit,
-      warehouse_name:selectedWarehouse.name||'المخزن'
-    });
-    if(!telegramSent){
-      receiptWarning=' تم حفظ العملية، لكن لم يتم إرسال إشعار Telegram. تحقق من إعدادات الإشعارات.';
-    }
-    $('receiveSuccess').classList.remove('hidden');document.querySelector('#receive>.card').classList.add('hidden');
-    $('receivedSummary').textContent=name+' — '+barcode;$('receivedQty').textContent=num(quantity)+' '+unit;$('receivedPrice').textContent=money(price);$('receivedTotal').textContent=money(quantity*price);$('receiveStatus').textContent=receiptWarning;
-    renderBarcodeInto('receivedBarcodePreview',barcode);toast('تم حفظ دخول البضاعة والكمية ✓');await loadAll();
-  }catch(e){
-    console.error('saveReceipt failed:',e);
-    const msg=String(e?.message||e||'خطأ غير معروف');
-    $('receiveStatus').textContent='فشل حفظ الكمية في المخزون: '+msg;
-  }
+    const pending=JSON.parse(localStorage.getItem(pendingReceiptKey())||'null');
+    if(!pending)return;
+    const p=pending.payload;
+    const fields={receiveName:p.p_name,receiveBarcode:p.p_barcode,receiveUnit:p.p_unit,
+      receiveCategory:p.p_category,receiveQty:p.p_quantity,receivePrice:p.p_price,
+      receiveMin:p.p_min_stock,receiveNote:p.p_note};
+    Object.entries(fields).forEach(([id,v])=>$(id).value=v??'');
+    previewReceiveBarcode();
+    $('receiveStatus').textContent='توجد عملية لم يتأكد حفظها. اضغط الحفظ لاستكمالها دون تكرار الكمية.';
+  }catch(e){$('receiveStatus').textContent='تعذر قراءة العملية المعلقة. لا تعِد إدخالها قبل مراجعة سجل الاستلام.';}
 }
+async function saveReceipt(){
+  if(receiptSaving)return;
+  if(!roleAllowed('receive')){toast('ليس لديك صلاحية الاستلام');return;}
+  const name=$('receiveName').value.trim();
+  let barcode=$('receiveBarcode').value.trim().replace(/\D/g,'');
+  const unit=$('receiveUnit').value,category=$('receiveCategory').value.trim()||null;
+  const quantity=Number($('receiveQty').value),price=Number($('receivePrice').value);
+  const minStock=Number($('receiveMin').value||0),note=$('receiveNote').value.trim()||null;
+  if(!name||![quantity,price,minStock].every(Number.isFinite)||quantity<=0||price<0||minStock<0){
+    $('receiveStatus').textContent='أكمل الاسم وأدخل كمية موجبة وسعرًا وحد تنبيه غير سالبين.';return;
+  }
+  if(!barcode)barcode=generateEAN13();
+  if(!/^[0-9]{8,14}$/.test(barcode)){$('receiveStatus').textContent='الباركود يجب أن يكون من 8 إلى 14 رقم.';return;}
+  $('receiveBarcode').value=barcode;
+  const btn=document.querySelector('#receive>.card button[onclick="saveReceipt()"]');
+  receiptSaving=true;if(btn)btn.disabled=true;
+  let saved=false;
+  try{
+    if(!selectedWarehouse)await loadWarehouses();
+    if(!selectedWarehouse)throw new Error('لم يتم تحديد المخزن');
+    const pending=JSON.parse(localStorage.getItem(pendingReceiptKey())||'null');
+    const payload={p_warehouse_id:pending?.payload.p_warehouse_id||selectedWarehouse.id,
+      p_name:name,p_barcode:barcode,p_unit:unit,p_category:category,p_quantity:quantity,
+      p_price:price,p_min_stock:minStock,p_note:note};
+    if(pending&&JSON.stringify(pending.payload)!==JSON.stringify(payload)){
+      restorePendingReceipt();return;
+    }
+    const request=pending||{id:crypto.randomUUID(),payload};
+    // Persist before sending: a retry after a lost response uses the same request ID.
+    localStorage.setItem(pendingReceiptKey(),JSON.stringify(request));
+    $('receiveStatus').textContent='جاري حفظ الاستلام…';
+    const result=await api('rpc/receive_inventory_v1',{method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({p_request_id:request.id,...request.payload})});
+    if(!result?.success)throw new Error('لم يصل تأكيد الحفظ. أعد المحاولة بنفس العملية.');
+    saved=true;
+    localStorage.removeItem(pendingReceiptKey());
+    $('receiveSuccess').classList.remove('hidden');
+    document.querySelector('#receive>.card').classList.add('hidden');
+    $('receivedSummary').textContent=name+' — '+barcode;
+    $('receivedQty').textContent=num(quantity)+' '+unit;
+    $('receivedPrice').textContent=money(price);$('receivedTotal').textContent=money(quantity*price);
+    $('receiveStatus').textContent='';
+    renderBarcodeInto('receivedBarcodePreview',barcode);
+    // The existing database trigger queues Telegram once per inserted receipt.
+    toast(result.replayed?'تم تأكيد العملية السابقة دون تكرار الكمية ✓':'تم حفظ دخول البضاعة والكمية ✓');
+    await loadAll();
+  }catch(e){
+    let code;try{code=JSON.parse(e.message).code}catch{}
+    if(['22023','42501','23503','23502','23514','P0001'].includes(code)){
+      localStorage.removeItem(pendingReceiptKey());
+      $('receiveStatus').textContent='لم يتم الحفظ: '+e.message;
+    }else{
+      $('receiveStatus').textContent=saved?'تم حفظ الاستلام، لكن تعذر تحديث العرض. أعد فتح التطبيق.':
+        'لم يتأكد الحفظ. أعد المحاولة بنفس البيانات؛ لن تتكرر الكمية. '+String(e.message||e);
+    }
+  }finally{receiptSaving=false;if(btn)btn.disabled=false;}
+}
+
+
 function printReceivedBarcode(){
   const code=$('receiveBarcode').value.trim();if(!code)return;
   const svg=$('receivedBarcodePreview').querySelector('svg');
@@ -1874,3 +1880,4 @@ async function createBackup(){
 </script>
 
 </html>
+
