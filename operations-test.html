@@ -20,6 +20,7 @@ button{width:100%;border:0;border-radius:12px;padding:12px;background:var(--oran
 dialog{width:min(470px,calc(100% - 24px));max-height:90dvh;overflow:auto;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:18px}
 dialog::backdrop{background:#000a}dialog label{display:grid;gap:6px;margin:12px 0}dialog input{width:100%;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--text);padding:10px}.corrections{margin-top:14px}.corrections li{margin:8px 0}.edit-quantity{font-size:12px;width:auto}
 </style>
+<script src="./session.js"></script>
 </head>
 <body>
 <main>
@@ -60,6 +61,7 @@ dialog::backdrop{background:#000a}dialog label{display:grid;gap:6px;margin:12px 
  <section class="corrections"><h3>سجل التصحيحات</h3><ul id="editHistory"></ul></section>
 </dialog>
 <script>
+const pageUserId=SumerSession.read()?.user?.id;
 let rows=[], role=null, edit=null, editBusy=false, openingEdit=false, loadController=null, visibleRows=50;
 const $=id=>document.getElementById(id);
 
@@ -75,7 +77,6 @@ function sessionToken(){
  return session.access_token;
 }
 
-function headers(){const {key}=cfg();return {'apikey':key,'Authorization':'Bearer '+sessionToken()};}
 function iraqTime(v){try{return new Intl.DateTimeFormat('ar-IQ',{timeZone:'Asia/Baghdad',dateStyle:'medium',timeStyle:'medium'}).format(new Date(v))}catch{return v||'—'}}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c]))}
 
@@ -96,7 +97,7 @@ function operationLabel(t){
 }
 async function request(path,opts={}){
  const {url}=cfg();
- const response=await fetch(url+'/rest/v1/'+path,{...opts,headers:{...headers(),...opts.headers}});
+ const response=await SumerSession.fetch(url,cfg().key,'/rest/v1/'+path,opts,pageUserId);
  const data=await response.json().catch(()=>null);
  if(!response.ok){
   const error=new Error(data?.message||'تعذر الاتصال بسجل العمليات (HTTP '+response.status+')');
@@ -141,7 +142,7 @@ async function load(){
  $('status').textContent='جاري تحميل العمليات…';$('list').textContent='';
  try{
   const bounds=dateBounds($('from').value,$('to').value);
-  const user=JSON.parse(localStorage.getItem('sumer_auth_session')||'null')?.user?.id;
+  const user=pageUserId;
   sessionToken();
   const [userRole,issues,receipts]=await Promise.all([
    request('user_roles?select=role&active=eq.true&user_id=eq.'+encodeURIComponent(user),{signal}),
@@ -206,7 +207,7 @@ async function openEdit(table,id){
  openingEdit=true;
  try{
   const data=await correction({p_action:'get',p_table:table,p_id:id});
-  const actor=JSON.parse(localStorage.getItem('sumer_auth_session')||'null')?.user?.id;
+  const actor=pageUserId;
   const key='sumer_movement_edit_'+actor+'_'+table+'_'+id;
   const pending=JSON.parse(localStorage.getItem(key)||'null');
   edit={table,id,data,key};
@@ -259,3 +260,4 @@ load();
 </main>
 </body>
 </html>
+

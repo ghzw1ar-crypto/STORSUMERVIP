@@ -167,6 +167,7 @@ body{min-height:100vh}
 .logout-btn{background:#23262b;color:#fff;border:1px solid var(--line);border-radius:10px;padding:7px 9px;font-size:10px}
 .role-hidden{display:none!important}
 </style>
+<script src="./session.js"></script>
 </head>
 
 <body>
@@ -476,12 +477,12 @@ let warehouses=[],selectedWarehouse=null,products=[],stock=[],issues=[],receipts
 let product=null,stockRow=null,qty=1;
 
 const $=id=>document.getElementById(id);
-const headers=()=>({'apikey':supabaseKey,'Authorization':'Bearer '+(authSession?.access_token||supabaseKey)});
 const money=n=>Number(n||0).toLocaleString('ar-IQ')+' د.ع';
 const num=n=>Number(n||0).toLocaleString('ar-IQ');
 const esc=s=>String(s??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 let authSession=null;
 let currentUser=null;
+let suspendedUserId=null;
 let currentRole=null;
 
 const ROLE_LABELS={
@@ -509,14 +510,16 @@ function setLoginError(message){
 function showLogin(){
   const overlay=$('loginOverlay');
   if(overlay) overlay.style.display='flex';
-  document.querySelector('.app')?.classList.add('auth-locked');
+  const app=document.querySelector('.app');
+  if(app){app.classList.add('auth-locked');app.inert=true;}
   setLoginError('');
 }
 
 function hideLogin(){
   const overlay=$('loginOverlay');
   if(overlay) overlay.style.display='none';
-  document.querySelector('.app')?.classList.remove('auth-locked');
+  const app=document.querySelector('.app');
+  if(app){app.classList.remove('auth-locked');app.inert=false;}
 }
 
 function toggleLoginPassword(){
@@ -591,9 +594,11 @@ async function loginUser(){
     const data=await r.json().catch(()=>({}));
     if(!r.ok) throw new Error(data.error_description||data.msg||'البريد الإلكتروني أو كلمة المرور غير صحيحة.');
 
-    authSession=data;
-    localStorage.setItem('sumer_auth_session',JSON.stringify(data));
+    const previousUser=suspendedUserId||currentUser?.id;
+    authSession=SumerSession.save(data);
     await fetchRole(data.user);
+    if(previousUser&&previousUser!==data.user.id){location.reload();return;}
+    suspendedUserId=null;
 
     hideLogin();
     const welcome=$('loginWelcome');
@@ -609,29 +614,42 @@ async function loginUser(){
 }
 
 async function initAuth(){
-  if(!supabaseUrl||!supabaseKey){showLogin();return false;}
-  const saved=localStorage.getItem('sumer_auth_session');
-  if(!saved){showLogin();return false;}
+  const stored=SumerSession.read();
+  if(!stored?.user?.id){showLogin();return false;}
   try{
-    const session=JSON.parse(saved);
-    if(!session?.access_token||!session?.user) throw new Error('no session');
-    if(session.expires_at && Number(session.expires_at)*1000 < Date.now()+60000){
-      localStorage.removeItem('sumer_auth_session');
-      showLogin();return false;
-    }
-    authSession=session;
-    await fetchRole(session.user);
+    authSession=await SumerSession.ensure(supabaseUrl,supabaseKey,stored.user.id);
+    await fetchRole(authSession.user);
     hideLogin();
     return true;
-  }catch(e){
-    authSession=null;currentUser=null;currentRole=null;
-    localStorage.removeItem('sumer_auth_session');
-    showLogin();
+  }catch(error){
+    if(error.signInRequired)requireSignIn(stored.user.id);
+    else{showLogin();setLoginError(error.message);}
     return false;
   }
 }
 
+function requireSignIn(userId){
+  suspendedUserId=userId;
+  authSession=null;currentUser=null;currentRole=null;
+  stopScanner();
+  // The login layer keeps the current form mounted for the returning employee.
+  showLogin();
+  setLoginError('سجّل الدخول بالحساب نفسه لمتابعة العملية المفتوحة.');
+}
+
+async function sessionFetch(path,opts={}){
+  const actor=currentUser?.id||authSession?.user?.id;
+  if(!actor)throw new Error('سجّل الدخول للمتابعة.');
+  try{return await SumerSession.fetch(supabaseUrl,supabaseKey,path,opts,actor);}
+  catch(error){
+    if(error.signInRequired&&actor&&currentUser?.id===actor)requireSignIn(actor);
+    throw error;
+  }
+}
+
 function logoutUser(){
+  suspendedUserId=currentUser?.id||suspendedUserId;
+  stopScanner();
   authSession=null;currentUser=null;currentRole=null;
   localStorage.removeItem('sumer_auth_session');
   document.querySelectorAll('.bottom .nav').forEach(n=>n.style.display='');
@@ -651,7 +669,7 @@ async function connectSupabase(){
   if(!supabaseUrl||!supabaseKey){setStatus('connectionStatus','أدخل الرابط والمفتاح');return}
   setStatus('connectionStatus','جاري الاتصال…');
   try{
-    const r=await fetch(supabaseUrl+'/rest/v1/products?select=id&limit=1',{headers:headers()});
+    const r=await sessionFetch('/rest/v1/products?select=id&limit=1');
     if(!r.ok)throw new Error(await r.text());
     localStorage.setItem('sumer_supabase_url',supabaseUrl);localStorage.setItem('sumer_supabase_key',supabaseKey);
     setStatus('connectionStatus','تم الاتصال بنجاح',true);$('connectionPanel').classList.add('hidden');await loadAll();
@@ -660,10 +678,9 @@ async function connectSupabase(){
 
 async function sendLowStockTelegram(product, remaining, warehouse, alertType='LOW_STOCK'){
   try{
-    const fnUrl=supabaseUrl.replace(/\/$/,'')+'/functions/v1/telegram-stock-v2';
-    const response=await fetch(fnUrl,{
+    const response=await sessionFetch('/functions/v1/telegram-stock-v2',{
       method:'POST',
-      headers:{'Content-Type':'application/json',...headers()},
+      headers:{'Content-Type':'application/json'},
       body:JSON.stringify({
         type:alertType,
         table:'stock',
@@ -687,10 +704,9 @@ async function sendLowStockTelegram(product, remaining, warehouse, alertType='LO
 
 async function sendMovementTelegram(table, record){
   try{
-    const fnUrl=supabaseUrl.replace(/\/$/,'')+'/functions/v1/telegram-stock-v2';
-    const response=await fetch(fnUrl,{
+    const response=await sessionFetch('/functions/v1/telegram-stock-v2',{
       method:'POST',
-      headers:{'Content-Type':'application/json',...headers()},
+      headers:{'Content-Type':'application/json'},
       body:JSON.stringify({
         type:'INSERT',
         table,
@@ -710,7 +726,7 @@ async function sendMovementTelegram(table, record){
 }
 
 async function api(path,opts={}){
-  const r=await fetch(supabaseUrl+'/rest/v1/'+path,{...opts,headers:{...headers(),...(opts.headers||{})}});
+  const r=await sessionFetch('/rest/v1/'+path,opts);
   const text=await r.text();let data=[];try{data=text?JSON.parse(text):[]}catch{data=text}
   if(!r.ok)throw new Error(typeof data==='string'?data:JSON.stringify(data));
   return data;
@@ -1742,6 +1758,10 @@ function loadWeeklyReport(){
   if($('reportPeriod'))$('reportPeriod').value='week';
   loadSelectedReport();
 }
+window.addEventListener('storage',event=>{
+  if(event.key!=='sumer_auth_session')return;
+  if(currentUser&&SumerSession.read()?.user?.id!==currentUser.id)requireSignIn(currentUser.id);
+});
 initAuth().then(ok=>{if(ok)loadConfig();});
 
 /* ===== Backup V1 ===== */
@@ -1818,8 +1838,8 @@ function downloadReadableBackup(backup){
 async function backupRpc(name,args={},rawBackup=null){
   let body=JSON.stringify(args);
   if(rawBackup!==null)body=body.slice(0,-1)+(Object.keys(args).length?',':'')+'"p_backup":'+rawBackup+'}';
-  const response=await fetch(supabaseUrl+'/rest/v1/rpc/'+name,{method:'POST',
-    headers:{...headers(),'Content-Type':'application/json'},body});
+  const response=await sessionFetch('/rest/v1/rpc/'+name,{method:'POST',
+    headers:{'Content-Type':'application/json'},body});
   const raw=await response.text();
   if(!response.ok)throw new Error(raw||('HTTP '+response.status));
   return {value:JSON.parse(raw),raw};
@@ -2256,6 +2276,7 @@ async function downloadBeforeRestore(id){
 </script>
 
 </html>
+
 
 
 
