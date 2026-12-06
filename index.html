@@ -293,9 +293,9 @@ body{min-height:100vh}
   <div id="scanView" class="card center">
     <h2>امسح الباركود</h2>
     <p class="muted">وجه كاميرا الجهاز على باركود الصنف</p>
-    <div class="camera"><video id="video" playsinline></video><div class="frame"></div></div><div id="html5qr"></div>
+    <div id="html5qr" aria-label="معاينة كاميرا الباركود"></div>
     <p class="muted">🔒 حدد الصنف بالباركود أو ابحث عنه بالاسم</p>
-    <button class="primary" onclick="startScanner()">📷 تشغيل الكاميرا ومسح الباركود</button><div class="scan-alt">إذا لم يدعم المتصفح قارئ الباركود المدمج، سيعمل القارئ البديل تلقائياً.</div>
+    <button class="primary" onclick="startScanner()">📷 تشغيل الكاميرا ومسح الباركود</button><div class="scan-alt">دع الباركود كاملًا داخل الصورة وقرّبه حتى تتضح الخطوط.</div>
     <div class="field"><label>🔎 بحث باسم الصنف</label><input id="issueNameSearch" autocomplete="off" placeholder="مثلاً: ماء لايف" oninput="searchIssueProduct()"></div>
     <div id="issueSearchResults" class="product-list"></div>
     <div class="field"><label>أو أدخل الباركود يدوياً</label><input id="manualBarcode" inputmode="numeric" placeholder="2005346503879"></div>
@@ -469,7 +469,7 @@ let supabaseKey=DEFAULT_SUPABASE_KEY;
 localStorage.setItem('sumer_supabase_url',supabaseUrl);
 localStorage.setItem('sumer_supabase_key',supabaseKey);
 let warehouses=[],selectedWarehouse=null,products=[],stock=[],issues=[],receipts=[],movements=[];
-let stream=null,detector=null,product=null,stockRow=null,qty=1;
+let product=null,stockRow=null,qty=1;
 
 const $=id=>document.getElementById(id);
 const headers=()=>({'apikey':supabaseKey,'Authorization':'Bearer '+(authSession?.access_token||supabaseKey)});
@@ -1055,82 +1055,71 @@ function showScreen(id){
   stopScanner();
 }
 
-let scanCanvas=null,scanCtx=null,scanTimer=null,scanBusy=false;
-const EAN_L={0:[3,2,1,1],1:[2,2,2,1],2:[2,1,2,2],3:[1,4,1,1],4:[1,1,3,2],5:[1,2,3,1],6:[1,1,1,4],7:[1,3,1,2],8:[1,2,1,3],9:[3,1,1,2]};
-const EAN_G={0:[1,1,2,3],1:[1,2,2,2],2:[2,2,1,2],3:[1,1,4,1],4:[2,3,1,1],5:[1,3,2,1],6:[4,1,1,1],7:[2,1,3,1],8:[3,1,2,1],9:[2,1,1,3]};
-const EAN_R={0:[3,2,1,1],1:[2,2,2,1],2:[2,1,2,2],3:[1,4,1,1],4:[1,1,3,2],5:[1,2,3,1],6:[1,1,1,4],7:[1,3,1,2],8:[1,2,1,3],9:[3,1,1,2]};
-const PARITY=['LLLLLL','LLGLGG','LLGGLG','LLGGGL','LGLLGG','LGGLLG','LGGGLL','LGLGLG','LGLGGL','LGGLGL'];
-function eanDigit(runs,patterns){
-  const sum=runs.reduce((a,b)=>a+b,0)||1, u=sum/7; let best=-1,err=1e9;
-  for(const [d,p] of Object.entries(patterns)){const e=p.reduce((a,x,i)=>a+Math.pow((runs[i]/u)-x,2),0);if(e<err){err=e;best=Number(d)}}
-  return err<2.8?best:-1;
+let cameraScanner=null, cameraGeneration=0, cameraQueue=Promise.resolve(), barcodeLookup=0;
+function queueCamera(task){
+  cameraQueue=cameraQueue.then(task).catch(error=>console.error('Camera operation failed',error));
+  return cameraQueue;
 }
-function decodeEAN13Canvas(){
-  if(!scanCanvas||!scanCtx)return null; const w=scanCanvas.width,h=scanCanvas.height;
-  const ys=[Math.floor(h*.42),Math.floor(h*.46),Math.floor(h*.50),Math.floor(h*.54),Math.floor(h*.58)];
-  for(const y of ys){
-    const data=scanCtx.getImageData(0,y,w,1).data; let vals=new Uint8Array(w);
-    let sum=0;for(let x=0;x<w;x++){const i=x*4;vals[x]=(data[i]+data[i+1]+data[i+2])/3;sum+=vals[x]}
-    const mean=sum/w; let dark=0;for(let x=0;x<w;x++)if(vals[x]<mean*.72)dark++;
-    const threshold=Math.max(45,Math.min(190,mean-(mean*.18)));
-    let runs=[],state=vals[0]<threshold?1:0,start=0;
-    for(let x=1;x<w;x++){const s=vals[x]<threshold?1:0;if(s!==state){runs.push({c:state,n:x-start});start=x;state=s}}
-    runs.push({c:state,n:w-start});
-    for(let i=0;i<runs.length-2;i++){
-      if(runs[i].c!==1||runs[i+1].c!==0||runs[i+2].c!==1)continue;
-      const g=(runs[i].n+runs[i+1].n+runs[i+2].n)/3;if(g<1.2||g>25)continue;
-      let idx=i+3, left=[], ok=true;
-      for(let d=0;d<6;d++){const rr=runs.slice(idx,idx+4);if(rr.length<4||rr.some(r=>r.c!==((d*2)%2?0:1) && false)){ok=false;break}const n=eanDigit(rr.map(r=>r.n),{...EAN_L,...EAN_G});if(n<0){ok=false;break}left.push({d:n,par:'L'});idx+=4}
-      if(!ok)continue;
-      // Re-read left digits allowing either L or G and track parity.
-      idx=i+3;left=[];let parity='';
-      for(let d=0;d<6;d++){const rr=runs.slice(idx,idx+4);if(rr.length<4){ok=false;break}const a=eanDigit(rr.map(r=>r.n),EAN_L),b=eanDigit(rr.map(r=>r.n),EAN_G);
-        const choose=a>=0&&b>=0?(Math.min(...rr.map((r,k)=>0))>=0?a:b):(a>=0?a:b); if(a<0&&b<0){ok=false;break}
-        let el=1e9,eg=1e9;const total=rr.reduce((q,r)=>q+r.n,0)||1,u=total/7;
-        el=EAN_L[choose].reduce((q,x,k)=>q+Math.pow(rr[k].n/u-x,2),0);eg=EAN_G[choose].reduce((q,x,k)=>q+Math.pow(rr[k].n/u-x,2),0);
-        if(el<=eg){left.push(choose);parity+='L'}else{left.push(choose);parity+='G'} idx+=4;
-      }
-      if(!ok)continue;
-      const first=PARITY.indexOf(parity);if(first<0)continue;
-      // center guard: black/white/black/white/black
-      if(!(runs[idx]?.c===0||runs[idx]?.c===1))continue;
-      let centerIdx=idx; if(runs[centerIdx]?.c===1)centerIdx++;
-      if(runs[centerIdx]?.c!==0||runs[centerIdx+1]?.c!==1||runs[centerIdx+2]?.c!==0||runs[centerIdx+3]?.c!==1||runs[centerIdx+4]?.c!==0)continue;
-      idx=centerIdx+5;let right=[];
-      for(let d=0;d<6;d++){const rr=runs.slice(idx,idx+4);if(rr.length<4)break;const n=eanDigit(rr.map(r=>r.n),EAN_R);if(n<0){right=[];break}right.push(n);idx+=4}
-      if(right.length!==6)continue;
-      if(runs[idx]?.c!==1||runs[idx+1]?.c!==0||runs[idx+2]?.c!==1)continue;
-      const code=String(first)+left.join('')+right.join('');
-      if(code.length===13 && ean13Checksum(code.slice(0,12))===code[12])return code;
-    }
-  } return null;
-}
-async function startScanner(){
-  if(!supabaseKey){alert('اربط قاعدة البيانات أولاً');return}
-  if(!navigator.mediaDevices?.getUserMedia){$('scanError').textContent='المتصفح لا يسمح بالكاميرا. افتح الموقع عبر HTTPS.';return}
-  stopScanner(); $('scanError').textContent='جاري تشغيل الكاميرا…';
-  try{
-    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{exact:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false});
-    const v=$('video');v.srcObject=stream;v.style.display='block';await v.play();
-    if('BarcodeDetector' in window){
-      detector=new BarcodeDetector({formats:['ean_13','ean_8','upc_a','upc_e','code_128','code_39','itf']});
-      const loop=async()=>{if(!stream)return;try{const c=await detector.detect(v);if(c.length){await lookupBarcode(String(c[0].rawValue).trim());return}}catch(e){}requestAnimationFrame(loop)};loop();
-      $('scanError').textContent='وجه الكاميرا على الباركود…';
-    }else{
-      scanCanvas=document.createElement('canvas');scanCanvas.width=640;scanCanvas.height=360;scanCtx=scanCanvas.getContext('2d',{willReadFrequently:true});
-      $('scanError').textContent='وجه الكاميرا على باركود EAN-13 وانتظر ثانية…';
-      const loop=async()=>{if(!stream||scanBusy)return;scanBusy=true;try{scanCtx.drawImage(v,0,0,640,360);const code=decodeEAN13Canvas();if(code){await lookupBarcode(code);return}}catch(e){}scanBusy=false;scanTimer=setTimeout(loop,180)};loop();
-    }
-  }catch(e){
-    $('scanError').textContent='لم تشتغل الكاميرا. اضغط السماح للكاميرا من إعدادات Safari ثم جرّب مرة ثانية.';
+async function releaseCamera(){
+  const scanner=cameraScanner;
+  cameraScanner=null;
+  if(!scanner)return;
+  try{await scanner.stop()}catch(error){
+    // A failed start can leave a video element attached before the reader enters scanning state.
+    $('html5qr').querySelector('video')?.srcObject?.getTracks().forEach(track=>track.stop());
   }
+  scanner.clear();
 }
 function stopScanner(){
-  if(scanTimer){clearTimeout(scanTimer);scanTimer=null} scanBusy=false; scanCanvas=null; scanCtx=null;
-  if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}
-  if($('video')){$('video').srcObject=null;$('video').style.display='none'}
-  if(window.html5Scanner){window.html5Scanner.stop().catch(()=>{}).then(()=>{try{window.html5Scanner.clear()}catch(e){}});window.html5Scanner=null}
-  if($('html5qr'))$('html5qr').style.display='none';
+  ++cameraGeneration;
+  ++barcodeLookup;
+  $('html5qr').style.display='none';
+  return queueCamera(releaseCamera);
+}
+function cameraError(error){
+  const message=String(error?.message||error);
+  if(/NotAllowed|PermissionDenied|permission denied/i.test(message))return 'اسمح باستخدام الكاميرا من إعدادات الموقع ثم جرّب مرة ثانية.';
+  if(/NotFound|DevicesNotFound/i.test(message))return 'لم يتم العثور على كاميرا متاحة. يمكنك البحث بالاسم أو إدخال الباركود يدويًا.';
+  return 'تعذر تشغيل الكاميرا. تأكد أنها غير مستخدمة في تطبيق آخر ثم أعد المحاولة.';
+}
+function startScanner(){
+  if(!roleAllowed('issue'))return;
+  stopScanner();
+  const generation=cameraGeneration;
+  const status=$('scanError'),region=$('html5qr');
+  status.textContent='جاري تشغيل الكاميرا…';
+  return queueCamera(async()=>{
+    if(generation!==cameraGeneration)return;
+    if(!navigator.mediaDevices?.getUserMedia){status.textContent='الكاميرا غير متاحة في هذا المتصفح.';return;}
+    if(typeof Html5Qrcode!=='function'){status.textContent='تعذر تحميل قارئ الباركود. حدّث الصفحة أو أدخل الرقم يدويًا.';return;}
+    let reading=false;
+    const lastAttempt=new Map();
+    region.style.display='block';
+    try{
+      const formats=Html5QrcodeSupportedFormats;
+      cameraScanner=new Html5Qrcode('html5qr',{
+        formatsToSupport:[formats.EAN_13,formats.EAN_8,formats.UPC_A,formats.UPC_E,formats.CODE_128,formats.CODE_39,formats.ITF],
+        useBarCodeDetectorIfSupported:false,verbose:false
+      });
+      const onRead=async raw=>{
+        const code=String(raw).trim();
+        if(!code||reading||generation!==cameraGeneration)return;
+        const now=Date.now();
+        if(now-(lastAttempt.get(code)||0)<2500)return;
+        lastAttempt.set(code,now);
+        reading=true;
+        try{await lookupBarcode(code,()=>generation===cameraGeneration)}
+        finally{reading=false}
+      };
+      const scanner=cameraScanner;
+      await scanner.start({facingMode:{ideal:'environment'}},{fps:10},onRead,()=>{});
+      if(generation===cameraGeneration&&!reading)status.textContent='ضع الباركود كاملًا أمام الكاميرا وثبّته لحظة.';
+    }catch(error){
+      region.style.display='none';
+      if(generation===cameraGeneration)status.textContent=cameraError(error);
+      await releaseCamera();
+    }
+  });
 }
 function searchIssueProduct(){
   const q=($('issueNameSearch')?.value||'').trim().toLowerCase();
@@ -1147,7 +1136,7 @@ async function selectIssueProduct(id){
   const p=productById(id);
   const s=warehouseStock(id);
   if(!p||!s||Number(s.quantity)<=0){$('scanError').textContent='الصنف غير موجود أو لا توجد كمية في المخزن.';return}
-  product=p;stockRow=s;qty=1;
+  stopScanner();product=p;stockRow=s;qty=Math.min(1,Number(s.quantity));
   $('itemName').textContent=p.name;$('itemBarcode').textContent=p.barcode||'بدون باركود';
   $('itemAvailable').textContent=num(s.quantity)+' '+(p.unit||'وحدة');$('itemPrice').textContent=money(p.unit_price);
   renderIssueQty();$('scanView').classList.add('hidden');$('itemView').classList.remove('hidden');
@@ -1158,20 +1147,38 @@ function manualLookup(){
   if(!/^\d{8,14}$/.test(code)){$('scanError').textContent='أدخل باركود من 8 إلى 14 رقم.';return}
   lookupBarcode(code)
 }
-async function lookupBarcode(code){
-  $('scanError').textContent='جاري البحث…';
+async function lookupBarcode(code,isCurrent=()=>true){
+  const request=++barcodeLookup;
+  const current=()=>request===barcodeLookup&&isCurrent();
+  $('scanError').textContent='جاري البحث عن الباركود…';
   try{
-    const found=await api('products?select=id,name,barcode,unit,active,unit_price,min_stock&barcode=eq.'+encodeURIComponent(code)+'&active=eq.true&limit=1');
-    if(!found.length)throw new Error('NOT_FOUND');
-    product=found[0];
-    stockRow=warehouseStock(product.id);
-    if(!stockRow)throw new Error('NO_STOCK');
-    qty=Math.min(1,Number(stockRow.quantity));
+    const find=barcode=>api('products?select=id,name,barcode,unit,active,unit_price,min_stock&barcode=eq.'+encodeURIComponent(barcode)+'&limit=1');
+    let [found]=await find(code);
+    if(!current())return false;
+    // Readers can represent UPC-A as the same EAN-13 value with a leading zero.
+    if(!found&&/^0\d{12}$/.test(code))[found]=await find(code.slice(1));
+    else if(!found&&/^\d{12}$/.test(code))[found]=await find('0'+code);
+    if(!current())return false;
+    if(!found||!found.active){
+      $('scanError').textContent='تمت قراءة '+code+'، لكن لا يوجد صنف فعّال بهذا الباركود.';
+      return false;
+    }
+    const balance=warehouseStock(found.id);
+    if(!balance||!(Number(balance.quantity)>0)){
+      $('scanError').textContent='تمت قراءة باركود '+found.name+'، والرصيد المتاح للصرف صفر.';
+      return false;
+    }
+    product=found;stockRow=balance;qty=Math.min(1,Number(balance.quantity));
     $('itemName').textContent=product.name;$('itemBarcode').textContent=product.barcode||code;
     $('itemAvailable').textContent=num(stockRow.quantity)+' '+product.unit;
     $('itemPrice').textContent=money(product.unit_price);
-    renderIssueQty();$('scanView').classList.add('hidden');$('itemView').classList.remove('hidden');stopScanner();
-  }catch(e){$('scanError').textContent='الصنف غير موجود أو لا توجد له كمية في المخزن.'}
+    renderIssueQty();$('scanView').classList.add('hidden');$('itemView').classList.remove('hidden');
+    stopScanner();
+    return true;
+  }catch(error){
+    if(current())$('scanError').textContent='تعذر البحث عن '+code+' الآن. تحقق من الاتصال وحاول مجددًا.';
+    return false;
+  }
 }
 function changeQty(n){
   const max=Number(stockRow?.quantity||1);
@@ -2215,6 +2222,7 @@ async function downloadBeforeRestore(id){
 </script>
 
 </html>
+
 
 
 
