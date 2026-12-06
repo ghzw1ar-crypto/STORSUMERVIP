@@ -273,7 +273,7 @@ body{min-height:100vh}
     <div id="issueSearchResults" class="product-list"></div>
     <div class="field"><label>أو أدخل الباركود يدوياً</label><input id="manualBarcode" inputmode="numeric" placeholder="2005346503879"></div>
     <button class="secondary" onclick="manualLookup()">بحث بالباركود 🔎</button>
-    <div id="scanError" class="error"></div>
+    <button class="secondary" onclick="resumeDepartmentIssue()">استكمال الصرف السابق عند انقطاع الاتصال</button><div id="scanError" class="error"></div>
   </div>
 
   <div id="itemView" class="hidden">
@@ -288,7 +288,8 @@ body{min-height:100vh}
       <b>الكمية المطلوب صرفها</b>
       <div class="qtybox"><button type="button" onclick="changeQty(-1)">−</button><input id="qty" type="number" min="1" step="1" inputmode="numeric" value="1" oninput="manualQtyChange()" aria-label="الكمية المطلوب صرفها"><button type="button" onclick="changeQty(1)">+</button></div>
       <div class="row"><span>المتبقي بعد الصرف</span><b id="remaining" class="green">—</b></div>
-      <div class="field"><label>المستلم / القسم *</label><input id="receiver" value="المطبخ الرئيسي"></div>
+      <div class="field"><label>اسم الشخص المستلم *</label><input id="receiver" autocomplete="off" placeholder="مثلاً: أحمد علي"></div>
+      <div class="field"><label for="issueDepartment">القسم *</label><select id="issueDepartment"><option value="">اختر القسم</option></select><button id="addDepartmentBtn" class="secondary hidden" type="button" onclick="addIssueDepartment()">+ إضافة قسم — المدير</button></div>
       <div class="field"><label>سبب الصرف</label><select id="reason"><option>استخدام يومي</option><option>طلب قسم</option><option>تالف</option><option>أخرى</option></select></div>
       <div class="field"><label>ملاحظات</label><textarea id="notes" rows="2"></textarea></div>
       <button class="primary" onclick="confirmIssue()">✓ تأكيد الصرف</button>
@@ -303,7 +304,7 @@ body{min-height:100vh}
       <div class="row"><span>الكمية</span><b id="doneQty" class="red">—</b></div>
       <div class="row"><span>قيمة الصرف</span><b id="doneTotal" class="yellow">—</b></div>
       <div class="row"><span>المتبقي</span><b id="doneRemaining" class="green">—</b></div>
-      <div class="row"><span>المستلم</span><b id="doneReceiver">—</b></div>
+      <div class="row"><span>المستلم</span><b id="doneReceiver">—</b></div><div class="row"><span>القسم</span><b id="doneDepartment">—</b></div>
       <div class="row"><span>الوقت</span><b id="doneTime">—</b></div>
     </div>
     <button class="primary" onclick="resetIssue()">+ صرف صنف آخر</button>
@@ -684,7 +685,7 @@ async function loadStock(){
   stock=await api('stock?select=id,warehouse_id,product_id,quantity,updated_at&limit=5000');
 }
 async function loadIssues(){
-  issues=await api('stock_issues?select=id,warehouse_id,product_id,quantity,received_by_name,reason,note,created_at,unit_price_snapshot&order=created_at.desc&limit=500');
+  issues=await api('stock_issues?select=id,warehouse_id,product_id,quantity,received_by_name,department_name,reason,note,created_at,unit_price_snapshot&order=created_at.desc&limit=500');
 }
 async function loadReceipts(){
   receipts=await api('stock_receipts?select=id,warehouse_id,product_id,quantity,note,created_at,unit_price_snapshot&order=created_at.desc&limit=500');
@@ -949,7 +950,7 @@ function renderMoves(el,limit=50){
     const p=productById(movementProductId(x));
     const issue=movementType(x)==='issue';
     const title=issue?'خروج من المخزن':'دخول بضاعة';
-    const extra=movementReceiver(x);
+    const extra=[movementReceiver(x),x.department_name?'القسم: '+x.department_name:''].filter(Boolean).join(' · ');
     const q=Math.abs(movementQty(x));
     return `<div class="notice"><div class="notice-row"><div class="ni">${issue?'📤':'📥'}</div><div><b class="${issue?'red':'green'}">${title}: ${esc(p?.name||x.product_name||x.name||'صنف')}</b><small>${issue?'−':'+'}${num(q)} ${esc(p?.unit||x.unit||'وحدة')} · ${movementDate(x).toLocaleString('ar-IQ')} ${extra?'· '+esc(extra):''}</small></div></div></div>`;
   }).join('');
@@ -973,7 +974,7 @@ function showScreen(id){
   ['dashboard','inventory','issue','receive','report','notifications'].forEach(x=>$(x).classList.toggle('hidden',x!==id));
   document.querySelectorAll('.nav').forEach(n=>n.classList.remove('active'));
   if(id==='dashboard')$('navDashboard').classList.add('active');
-  if(id==='issue')resetIssue();
+  if(id==='issue'){resetIssue();loadIssueDepartments().catch(e=>{$('scanError').textContent='تعذر تحميل الأقسام. أعد فتح صفحة الصرف.';});}
   if(id==='receive'){resetReceive(false);restorePendingReceipt();}
   if(id==='inventory')renderInventory();
   if(id==='report')loadSelectedReport();
@@ -1116,89 +1117,74 @@ function renderIssueQty(){
   if(input) input.value=String(qty);
   $('remaining').textContent=num(Math.max(0,Number(stockRow?.quantity||0)-qty))+' '+(product?.unit||'وحدة');
 }
-async function confirmIssue(){ if(!roleAllowed('issue')){toast('ليس لديك صلاحية الصرف');return;}
-  const receiver=$('receiver').value.trim();
-  if(!receiver){alert('اكتب اسم المستلم أو القسم');return}
-  if(!product||!stockRow){alert('حدد الصنف أولاً');return}
-  if(qty<=0||qty>Number(stockRow.quantity)){alert('الكمية غير صحيحة');return}
-
-  const btn=document.querySelector('#itemView .primary');
-  if(btn){btn.disabled=true;btn.textContent='جاري تسجيل الصرف…';}
-
-  try{
-    const payload={
-      p_warehouse_id:stockRow.warehouse_id,
-      p_product_id:product.id,
-      p_quantity:Number(qty),
-      p_received_by_name:receiver,
-      p_reason:$('reason').value||null
-    };
-
-    const r=await fetch(supabaseUrl+'/rest/v1/rpc/issue_stock',{
-      method:'POST',
-      headers:{
-        ...headers(),
-        'Content-Type':'application/json',
-        'Accept':'application/json'
-      },
-      body:JSON.stringify(payload)
-    });
-
-    const text=await r.text();
-    let data=null;
-    try{data=text?JSON.parse(text):null}catch{}
-
-    if(!r.ok){
-      const msg=(data&&data.message)||text||('HTTP '+r.status);
-      console.error('issue_stock failed:',r.status,msg,payload);
-      throw new Error(msg);
-    }
-
-    console.log('issue_stock success:',data);
-
-    await sendMovementTelegram('stock_issues',{
-      warehouse_id:stockRow.warehouse_id,
-      product_id:product.id,
-      quantity:Number(qty),
-      received_by_name:receiver,
-      reason:$('reason').value||null,
-      note:null,
-      unit_price_snapshot:Number(product.unit_price||0),
-      created_at:new Date().toISOString()
-    });
-
-    const previousQuantity=Number(stockRow.quantity);
-    const remaining=previousQuantity-Number(qty);
-    const minStock=Number(product.min_stock||0);
-
-    // أرسل تنبيه فقط عند عبور الحد لأول مرة، وليس مع كل عملية صرف.
-    if(previousQuantity>0 && remaining<=0){
-      await sendLowStockTelegram(product,remaining,selectedWarehouse,'OUT_OF_STOCK');
-    }else if(previousQuantity>minStock && remaining<=minStock){
-      await sendLowStockTelegram(product,remaining,selectedWarehouse,'LOW_STOCK');
-    }
-
-    $('itemView').classList.add('hidden');
-    $('successView').classList.remove('hidden');
-
-    $('doneName').textContent=product.name;
-    $('doneQty').textContent=num(qty)+' '+product.unit;
-    $('doneTotal').textContent=money(Number(qty)*Number(product.unit_price||0));
-    $('doneRemaining').textContent=num(remaining)+' '+product.unit;
-    $('doneReceiver').textContent=receiver;
-    $('doneTime').textContent=new Date().toLocaleString('ar-IQ');
-
-    toast('تم تسجيل خروج البضاعة ✓');
-    await loadAll();
-
-  }catch(e){
-    console.error('confirmIssue error:',e);
-    alert('فشل تسجيل الصرف:\n\n'+String(e?.message||e));
-  }finally{
-    if(btn){btn.disabled=false;btn.textContent='✓ تأكيد الصرف';}
-  }
+let issueDepartments=[],issueSaving=false;
+const pendingDepartmentIssueKey=()=> 'sumer_department_issue_v1_'+currentUser.id;
+async function loadIssueDepartments(){
+ const rows=await api('rpc/inventory_departments_v1',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+ if(!Array.isArray(rows))throw Error('تعذر قراءة الأقسام');
+ issueDepartments=rows;
+ const old=$('issueDepartment').value;
+ $('issueDepartment').innerHTML='<option value="">اختر القسم</option>'+rows.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.name)+'</option>').join('');
+ if(rows.some(x=>x.id===old))$('issueDepartment').value=old;
+ $('addDepartmentBtn').classList.toggle('hidden',currentRole!=='admin');
 }
-function resetIssue(){stopScanner();$('scanView').classList.remove('hidden');$('itemView').classList.add('hidden');$('successView').classList.add('hidden');$('scanError').textContent='';if($('manualBarcode'))$('manualBarcode').value='';if($('issueNameSearch'))$('issueNameSearch').value='';if($('issueSearchResults'))$('issueSearchResults').innerHTML='';product=null;stockRow=null;qty=1}
+async function addIssueDepartment(){
+ if(currentRole!=='admin')return;
+ const name=prompt('اسم القسم الجديد:');if(name===null||!name.trim())return;
+ const button=$('addDepartmentBtn');button.disabled=true;
+ try{
+  await api('rpc/inventory_departments_v1',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({p_name:name.trim()})});
+  await loadIssueDepartments();const added=issueDepartments.find(x=>x.name===name.trim());if(added)$('issueDepartment').value=added.id;
+  toast('تمت إضافة القسم ✓');
+ }catch(e){alert('تعذر إضافة القسم: '+e.message)}finally{button.disabled=false;}
+}
+async function confirmIssue(){
+ if(issueSaving)return;
+ if(!roleAllowed('issue')){toast('ليس لديك صلاحية الصرف');return;}
+ const receiver=$('receiver').value.trim(),department=$('issueDepartment').value;
+ if(!receiver){alert('اكتب اسم الشخص المستلم');return;}
+ if(!department||!issueDepartments.some(x=>x.id===department)){alert('اختر القسم من القائمة');return;}
+ if(!product||!stockRow){alert('حدد الصنف أولًا');return;}
+ if(!Number.isFinite(qty)||qty<=0||(qty>Number(stockRow.quantity)&&!localStorage.getItem(pendingDepartmentIssueKey()))){alert('الكمية غير صحيحة');return;}
+ const btn=document.querySelector('#itemView .primary'),key=pendingDepartmentIssueKey();
+ issueSaving=true;if(btn){btn.disabled=true;btn.textContent='جاري تسجيل الصرف…';}
+ try{
+  const payload={p_warehouse_id:stockRow.warehouse_id,p_product_id:product.id,p_quantity:Number(qty),p_received_by_name:receiver,p_department_id:department,p_reason:$('reason').value||null,p_note:$('notes').value.trim()||null};
+  const pending=JSON.parse(localStorage.getItem(key)||'null');
+  if(pending&&JSON.stringify(pending.payload)!==JSON.stringify(payload))throw Error('توجد عملية صرف لم يتأكد حفظها. استخدم استكمال الصرف السابق قبل تسجيل عملية جديدة.');
+  const request=pending||{id:crypto.randomUUID(),payload};localStorage.setItem(key,JSON.stringify(request));
+  const result=await api('rpc/issue_stock_to_department_v1',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({p_request_id:request.id,...request.payload})});
+  if(!result?.success)throw Error('لم يصل تأكيد الصرف.');localStorage.removeItem(key);
+  $('itemView').classList.add('hidden');$('successView').classList.remove('hidden');
+  $('doneName').textContent=product.name;$('doneQty').textContent=num(qty)+' '+product.unit;
+  $('doneTotal').textContent=money(Number(qty)*Number(product.unit_price||0));
+  $('doneRemaining').textContent=result.remaining===undefined?'تم تأكيد الصرف السابق':num(result.remaining)+' '+product.unit;
+  $('doneReceiver').textContent=receiver;$('doneDepartment').textContent=result.department;
+  $('doneTime').textContent=new Date().toLocaleString('ar-IQ',{timeZone:'Asia/Baghdad'});
+  toast(result.replayed?'تم تأكيد الصرف السابق دون تكراره ✓':'تم تسجيل الصرف للمستلم والقسم ✓');await loadAll();
+ }catch(e){
+  let code;try{code=JSON.parse(e.message).code}catch{}
+  if(['22023','23502','23503','23514','42501','P0001'].includes(code))localStorage.removeItem(key);
+  alert('تعذر تأكيد الصرف: '+e.message+(localStorage.getItem(key)?'\nاستخدم استكمال الصرف السابق للتحقق دون تكرار الكمية.':''));
+ }finally{issueSaving=false;if(btn){btn.disabled=false;btn.textContent='✓ تأكيد الصرف';}}
+}
+async function resumeDepartmentIssue(){
+ if(issueSaving)return;
+ try{
+ const request=JSON.parse(localStorage.getItem(pendingDepartmentIssueKey())||'null');
+ if(!request){toast('لا توجد عملية صرف معلقة');return;}
+ await loadIssueDepartments();
+ const p=request.payload;product=productById(p.p_product_id);
+ stockRow=stock.find(x=>String(x.product_id)===p.p_product_id&&String(x.warehouse_id)===p.p_warehouse_id);
+ if(!product||!stockRow)throw Error('الصنف السابق غير متاح. راجع سجل العمليات قبل المتابعة.');
+ qty=p.p_quantity;
+ $('receiver').value=p.p_received_by_name;$('issueDepartment').value=p.p_department_id;$('reason').value=p.p_reason||'استخدام يومي';$('notes').value=p.p_note||'';
+ // Checking the persisted request can replay a successful issue even if current stock is now smaller.
+ await confirmIssue();
+ }catch(e){alert(e.message);}
+}
+
+function resetIssue(){if(issueSaving)return;$('receiver').value='';$('issueDepartment').value='';$('notes').value='';stopScanner();$('scanView').classList.remove('hidden');$('itemView').classList.add('hidden');$('successView').classList.add('hidden');$('scanError').textContent='';if($('manualBarcode'))$('manualBarcode').value='';if($('issueNameSearch'))$('issueNameSearch').value='';if($('issueSearchResults'))$('issueSearchResults').innerHTML='';product=null;stockRow=null;qty=1}
 
 function ean13Checksum(first12){
   const d=String(first12).replace(/\D/g,'').slice(0,12).padStart(12,'0');
@@ -1384,7 +1370,7 @@ function getReportRange(period){
 let reportRequestId=0;
 async function fetchReportRows(table,from,to,snapshot,isCurrent){
   const rows=[];let cursor=null;
-  const fields='id,warehouse_id,product_id,quantity,note,created_at,unit_price_snapshot,product:products(id,name,unit,unit_price)'+(table==='stock_issues'?',received_by_name,reason':'');
+  const fields='id,warehouse_id,product_id,quantity,note,created_at,unit_price_snapshot,product:products(id,name,unit,unit_price)'+(table==='stock_issues'?',received_by_name,department_name,reason':'');
   while(isCurrent()){
     const params=new URLSearchParams({select:fields,order:'created_at.asc,id.asc',limit:'200'});
     params.append('created_at','gte.'+from.toISOString());
@@ -1527,7 +1513,7 @@ async function loadSelectedReport(){
       .map(x=>{
         const p=x.product||productById(x.product_id);
         const value=Number(x.quantity||0)*Number(x.unit_price_snapshot??p?.unit_price??0);
-        return `<div class="notice"><div class="notice-row"><div class="ni">📤</div><div><b class="red">${esc(p?.name||'صنف')}</b><small>الكمية: ${num(x.quantity)} ${esc(p?.unit||'وحدة')} · المبلغ: ${money(value)} · ${new Date(x.created_at).toLocaleString('ar-IQ',{timeZone:'Asia/Baghdad'})} · ${esc(x.received_by_name||'')}</small></div></div></div>`;
+        return `<div class="notice"><div class="notice-row"><div class="ni">📤</div><div><b class="red">${esc(p?.name||'صنف')}</b><small>الكمية: ${num(x.quantity)} ${esc(p?.unit||'وحدة')} · المبلغ: ${money(value)} · ${new Date(x.created_at).toLocaleString('ar-IQ',{timeZone:'Asia/Baghdad'})} · ${esc(x.received_by_name||'')} · ${esc(x.department_name||'قسم غير محدد')}</small></div></div></div>`;
       }).join('');
   }catch(e){
     if(!isCurrent())return;
@@ -1600,7 +1586,7 @@ function makeReadableBackup(data){
   issues.forEach(x=>{
     const p=products.find(p=>p.id===x.product_id), w=warehouses.find(w=>w.id===x.warehouse_id);
     const q=Number(x.quantity||0), price=Number(x.unit_price_snapshot??p?.unit_price??0);
-    text+=`🥩 الصنف: ${p?.name||'—'}\n🔢 الكمية: ${arabicDigits(q)}\n💰 سعر الصرف: ${moneyArabic(price)}\n💵 إجمالي الصرف: ${moneyArabic(q*price)}\n🔄 العملية: صرف\n📌 السبب: ${x.reason||'—'}\n🏢 المخزن: ${w?.name||'—'}\n📝 ملاحظة: ${x.note||'لا يوجد'}\n🕐 الوقت: ${readableDate(x.created_at)}\n\n`;
+    text+=`🥩 الصنف: ${p?.name||'—'}\n🔢 الكمية: ${arabicDigits(q)}\n💰 سعر الصرف: ${moneyArabic(price)}\n💵 إجمالي الصرف: ${moneyArabic(q*price)}\n🔄 العملية: صرف\n🏢 القسم: ${x.department_name||'غير محدد'}\n👤 المستلم: ${x.received_by_name||'—'}\n📌 السبب: ${x.reason||'—'}\n🏢 المخزن: ${w?.name||'—'}\n📝 ملاحظة: ${x.note||'لا يوجد'}\n🕐 الوقت: ${readableDate(x.created_at)}\n\n`;
   });
   return text;
 }
@@ -2054,6 +2040,7 @@ async function downloadBeforeRestore(id){
 </script>
 
 </html>
+
 
 
 
