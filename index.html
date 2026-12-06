@@ -345,8 +345,9 @@ body{min-height:100vh}
         <div class="field"><label for="reportStartDate">من تاريخ</label><input id="reportStartDate" type="date" onchange="loadSelectedReport()"></div>
         <div class="field"><label for="reportEndDate">إلى تاريخ</label><input id="reportEndDate" type="date" onchange="loadSelectedReport()"></div>
       </div>
-      <div id="reportRangeError" class="error" role="status" aria-live="polite"></div>
     </div>
+    <div id="reportRangeError" class="error" role="status" aria-live="polite"></div>
+    <div id="reportStatus" class="muted" role="status" aria-live="polite" style="font-size:12px;margin:8px 0"></div>
     <button class="primary" onclick="loadSelectedReport()">تحديث التقرير ↻</button>
   </div>
   <div class="report-card">
@@ -774,7 +775,7 @@ async function loadAll(){
   if(!supabaseKey)return;
   try{
     await loadWarehouses();await Promise.all([loadProducts(),loadStock(),loadIssues(),loadReceipts(),loadMovements()]);
-    renderDashboard();renderCurrentStockValue();renderInventory();renderNotifications();loadWeeklyReport();
+    renderDashboard();renderCurrentStockValue();renderInventory();renderNotifications();loadSelectedReport();
     $('connectionPanel').classList.add('hidden');
   }catch(e){
     console.error(e);
@@ -1315,48 +1316,63 @@ function fromLocalInputValue(v){
   return Number.isNaN(d.getTime())?null:d;
 }
 function reportDateInputValue(date){
-  return `${date.getFullYear()}-${pad2(date.getMonth()+1)}-${pad2(date.getDate())}`;
+  const parts=new Intl.DateTimeFormat('en',{timeZone:'Asia/Baghdad',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(date);
+  const part=type=>parts.find(x=>x.type===type).value;
+  return `${part('year')}-${part('month')}-${part('day')}`;
 }
-function parseReportDate(value,endOfDay=false){
-  if(!value)return null;
-  const parts=String(value).split('-').map(Number);
-  if(parts.length!==3||parts.some(n=>!Number.isFinite(n)))return null;
-  const [year,month,day]=parts;
-  if(!year||month<1||month>12||day<1||day>31)return null;
-  const date=new Date(year,month-1,day,endOfDay?23:0,endOfDay?59:0,endOfDay?59:0,endOfDay?999:0);
-  if(date.getFullYear()!==year||date.getMonth()!==month-1||date.getDate()!==day)return null;
-  return date;
+function addReportDays(value,days){
+  const date=new Date(value+'T00:00:00Z');
+  date.setUTCDate(date.getUTCDate()+days);
+  return date.toISOString().slice(0,10);
 }
-function onReportPeriodChange(){
-  const period=$('reportPeriod')?.value||'today';
-  const customBox=$('reportCustomRange');
-  if(customBox)customBox.classList.toggle('hidden',period!=='custom');
-  if(period==='custom'){
-    const now=new Date();
-    const firstDay=new Date(now.getFullYear(),now.getMonth(),1);
-    if($('reportStartDate')&&!$('reportStartDate').value)$('reportStartDate').value=reportDateInputValue(firstDay);
-    if($('reportEndDate')&&!$('reportEndDate').value)$('reportEndDate').value=reportDateInputValue(now);
-  }
-  loadSelectedReport();
+function parseReportDate(value,endExclusive=false){
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(value||''))return null;
+  const date=new Date(value+'T00:00:00Z');
+  if(!Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==value)return null;
+  return new Date((endExclusive?addReportDays(value,1):value)+'T00:00:00+03:00');
 }
+function onReportPeriodChange(){loadSelectedReport();}
 function getReportRange(period){
-  const now=new Date();
-  let from=new Date(now),to=new Date(now);
-  if(period==='today'){
-    from.setHours(0,0,0,0);to.setHours(23,59,59,999);
+  const today=reportDateInputValue(new Date());
+  let start=today,end=today;
+  if(period==='custom'){
+    start=$('reportStartDate')?.value;end=$('reportEndDate')?.value;
   }else if(period==='month'){
-    from=new Date(now.getFullYear(),now.getMonth(),1,0,0,0,0);
-    to=new Date(now.getFullYear(),now.getMonth()+1,0,23,59,59,999);
-  }else if(period==='custom'){
-    from=parseReportDate($('reportStartDate')?.value,false);
-    to=parseReportDate($('reportEndDate')?.value,true);
-  }else{
-    const day=now.getDay(),diffToSat=(day+1)%7;
-    from=new Date(now);from.setDate(now.getDate()-diffToSat);from.setHours(0,0,0,0);
-    to=new Date(now);to.setHours(23,59,59,999);
+    start=today.slice(0,8)+'01';
+    const next=new Date(start+'T00:00:00Z');next.setUTCMonth(next.getUTCMonth()+1);
+    end=addReportDays(next.toISOString().slice(0,10),-1);
+  }else if(period==='week'){
+    const weekday=new Date(today+'T12:00:00Z').getUTCDay();
+    start=addReportDays(today,-((weekday+1)%7));
   }
-  return {from,to};
+  return {from:parseReportDate(start),to:parseReportDate(end,true)};
 }
+let reportRequestId=0;
+async function fetchReportRows(table,from,to,snapshot,isCurrent){
+  const rows=[];let cursor=null;
+  const fields='id,warehouse_id,product_id,quantity,note,created_at,unit_price_snapshot,product:products(id,name,unit,unit_price)'+(table==='stock_issues'?',received_by_name,reason':'');
+  while(isCurrent()){
+    const params=new URLSearchParams({select:fields,order:'created_at.asc,id.asc',limit:'200'});
+    params.append('created_at','gte.'+from.toISOString());
+    params.append('created_at','lt.'+to.toISOString());
+    params.append('created_at','lte.'+snapshot);
+    if(cursor)params.set('or',`(created_at.gt.${cursor.created_at},and(created_at.eq.${cursor.created_at},id.gt.${cursor.id}))`);
+    const page=await api(table+'?'+params.toString());
+    if(!isCurrent())return null;
+    if(!Array.isArray(page))throw new Error('تعذر قراءة بيانات التقرير.');
+    if(!page.length)return rows;
+    const last=page[page.length-1];
+    if(!last.id||!last.created_at||(cursor&&cursor.id===last.id))throw new Error('تعذر استكمال جميع صفحات التقرير.');
+    rows.push(...page);cursor={id:last.id,created_at:last.created_at};
+  }
+  return null;
+}
+function reportUnavailable(){
+  clearReportValues();
+  ['reportIssueValue','reportIssueQty','reportIssueCount','reportReceiveQty','reportReceiveValue',
+   'reportNetQty','reportNetValue','reportReceiveCount','reportTotalMoves'].forEach(id=>{if($(id))$(id).textContent='—';});
+}
+
 function clearReportValues(){
   const values={
     reportIssueValue:'0 د.ع',reportIssueQty:'0',reportIssueCount:'0',
@@ -1368,20 +1384,24 @@ function clearReportValues(){
   if($('reportTopReceipts'))$('reportTopReceipts').innerHTML='';
   if($('reportIssues'))$('reportIssues').innerHTML='';
 }
-function loadSelectedReport(){
+async function loadSelectedReport(){
+  const requestId=++reportRequestId;
+  const reportUser=currentUser?.id;
+  const isCurrent=()=>requestId===reportRequestId&&currentUser?.id===reportUser&&roleAllowed('report');
   if(!roleAllowed('report'))return;
+  if($('reportStatus'))$('reportStatus').textContent='';
   const period=$('reportPeriod')?.value||'today';
   const custom=period==='custom';
   if($('reportCustomRange'))$('reportCustomRange').classList.toggle('hidden',!custom);
   if($('reportRangeError'))$('reportRangeError').textContent='';
   if(custom){
-    const now=new Date();
-    if($('reportStartDate')&&!$('reportStartDate').value)$('reportStartDate').value=reportDateInputValue(new Date(now.getFullYear(),now.getMonth(),1));
-    if($('reportEndDate')&&!$('reportEndDate').value)$('reportEndDate').value=reportDateInputValue(now);
+    const today=reportDateInputValue(new Date());
+    if($('reportStartDate')&&!$('reportStartDate').value)$('reportStartDate').value=today.slice(0,8)+'01';
+    if($('reportEndDate')&&!$('reportEndDate').value)$('reportEndDate').value=today;
   }
   const {from,to}=getReportRange(period);
-  if(!from||!to||from>to){
-    clearReportValues();
+  if(!from||!to||from>=to){
+    reportUnavailable();
     if($('reportTitle'))$('reportTitle').textContent='فترة التقرير غير صحيحة';
     if($('reportFrom'))$('reportFrom').textContent=$('reportStartDate')?.value||'—';
     if($('reportTo'))$('reportTo').textContent=$('reportEndDate')?.value||'—';
@@ -1390,90 +1410,97 @@ function loadSelectedReport(){
   }
   const labels={today:'تقرير اليوم',week:'تقرير الأسبوع',month:'تقرير الشهر الحالي',custom:'تقرير الفترة المحددة'};
   $('reportTitle').textContent=labels[period]||'التقرير';
-  $('reportFrom').textContent=from.toLocaleDateString('ar-IQ');
-  $('reportTo').textContent=to.toLocaleDateString('ar-IQ');
+  $('reportFrom').textContent=from.toLocaleDateString('ar-IQ',{timeZone:'Asia/Baghdad'});
+  $('reportTo').textContent=new Date(to.getTime()-1).toLocaleDateString('ar-IQ',{timeZone:'Asia/Baghdad'});
 
-  const periodIssues=issues.filter(x=>{
-    const d=new Date(x.created_at);
-    return d>=from&&d<=to;
-  });
-  const periodReceipts=receipts.filter(x=>{
-    const d=new Date(x.created_at);
-    return d>=from&&d<=to;
-  });
+  reportUnavailable();
+  $('reportStatus').textContent='جاري تحميل جميع عمليات الفترة…';
+  try{
+    const snapshot=new Date().toISOString();
+    const [periodIssues,periodReceipts]=await Promise.all([
+      fetchReportRows('stock_issues',from,to,snapshot,isCurrent),
+      fetchReportRows('stock_receipts',from,to,snapshot,isCurrent)
+    ]);
+    if(!isCurrent()||!periodIssues||!periodReceipts)return;
+    $('reportStatus').textContent='تم تحميل '+num(periodIssues.length+periodReceipts.length)+' عملية للفترة المحددة.';
+    const issueQty=periodIssues.reduce((a,x)=>a+Number(x.quantity||0),0);
+    const issueValue=periodIssues.reduce((a,x)=>{
+      const p=x.product||productById(x.product_id);
+      return a+Number(x.quantity||0)*Number(x.unit_price_snapshot??p?.unit_price??0);
+    },0);
 
-  const issueQty=periodIssues.reduce((a,x)=>a+Number(x.quantity||0),0);
-  const issueValue=periodIssues.reduce((a,x)=>{
-    const p=productById(x.product_id);
-    return a+Number(x.quantity||0)*Number(x.unit_price_snapshot||p?.unit_price||0);
-  },0);
+    const receiveQty=periodReceipts.reduce((a,x)=>a+Number(x.quantity||0),0);
+    const receiveValue=periodReceipts.reduce((a,x)=>{
+      const p=x.product||productById(x.product_id);
+      const price=Number(x.unit_price_snapshot??x.unit_price??p?.unit_price??0);
+      return a+Number(x.quantity||0)*price;
+    },0);
 
-  const receiveQty=periodReceipts.reduce((a,x)=>a+Number(x.quantity||0),0);
-  const receiveValue=periodReceipts.reduce((a,x)=>{
-    const p=productById(x.product_id);
-    const price=Number(x.unit_price_snapshot||x.unit_price||p?.unit_price||0);
-    return a+Number(x.quantity||0)*price;
-  },0);
+    $('reportIssueValue').textContent=money(issueValue);
+    $('reportIssueQty').textContent=num(issueQty);
+    $('reportIssueCount').textContent=num(periodIssues.length);
+    $('reportReceiveQty').textContent=num(receiveQty);
+    $('reportReceiveValue').textContent=money(receiveValue);
 
-  $('reportIssueValue').textContent=money(issueValue);
-  $('reportIssueQty').textContent=num(issueQty);
-  $('reportIssueCount').textContent=num(periodIssues.length);
-  $('reportReceiveQty').textContent=num(receiveQty);
-  $('reportReceiveValue').textContent=money(receiveValue);
+    // Summary indicators for exactly the selected date range.
+    const netQty=receiveQty-issueQty;
+    const netValue=receiveValue-issueValue;
+    $('reportNetQty').textContent=(netQty>=0?'+':'')+num(netQty);
+    $('reportNetValue').textContent=(netValue>=0?'+':'−')+money(Math.abs(netValue));
+    $('reportReceiveCount').textContent=num(periodReceipts.length);
+    $('reportTotalMoves').textContent=num(periodIssues.length+periodReceipts.length);
 
-  // Summary indicators for exactly the selected date range.
-  const netQty=receiveQty-issueQty;
-  const netValue=receiveValue-issueValue;
-  $('reportNetQty').textContent=(netQty>=0?'+':'')+num(netQty);
-  $('reportNetValue').textContent=(netValue>=0?'+':'')+money(Math.abs(netValue));
-  $('reportReceiveCount').textContent=num(periodReceipts.length);
-  $('reportTotalMoves').textContent=num(periodIssues.length+periodReceipts.length);
+    // Top issued items in the selected period.
+    const issueMap=new Map();
+    periodIssues.forEach(x=>{
+      const p=x.product||productById(x.product_id);
+      const key=x.product_id||p?.id||p?.name||'unknown';
+      const row=issueMap.get(key)||{name:p?.name||'صنف',qty:0,value:0,unit:p?.unit||'وحدة'};
+      row.qty+=Number(x.quantity||0);
+      row.value+=Number(x.quantity||0)*Number(x.unit_price_snapshot??p?.unit_price??0);
+      issueMap.set(key,row);
+    });
+    const topIssues=[...issueMap.values()].sort((a,b)=>b.qty-a.qty).slice(0,5);
+    $('reportTopIssues').innerHTML=topIssues.length
+      ? topIssues.map((x,i)=>`<div class="report-top-item"><div><div class="name">${i+1}. ${esc(x.name)}</div><div class="meta">${num(x.qty)} ${esc(x.unit)} · ${money(x.value)}</div></div><div class="value">${num(x.qty)}</div></div>`).join('')
+      : '<div class="empty">ماكو صرف ضمن الفترة.</div>';
 
-  // Top issued items in the selected period.
-  const issueMap=new Map();
-  periodIssues.forEach(x=>{
-    const p=productById(x.product_id);
-    const key=x.product_id||p?.id||p?.name||'unknown';
-    const row=issueMap.get(key)||{name:p?.name||'صنف',qty:0,value:0,unit:p?.unit||'وحدة'};
-    row.qty+=Number(x.quantity||0);
-    row.value+=Number(x.quantity||0)*Number(x.unit_price_snapshot||p?.unit_price||0);
-    issueMap.set(key,row);
-  });
-  const topIssues=[...issueMap.values()].sort((a,b)=>b.qty-a.qty).slice(0,5);
-  $('reportTopIssues').innerHTML=topIssues.length
-    ? topIssues.map((x,i)=>`<div class="report-top-item"><div><div class="name">${i+1}. ${esc(x.name)}</div><div class="meta">${num(x.qty)} ${esc(x.unit)} · ${money(x.value)}</div></div><div class="value">${num(x.qty)}</div></div>`).join('')
-    : '<div class="empty">ماكو صرف ضمن الفترة.</div>';
+    // Top received items in the selected period.
+    const receiveMap=new Map();
+    periodReceipts.forEach(x=>{
+      const p=x.product||productById(x.product_id);
+      const key=x.product_id||p?.id||p?.name||'unknown';
+      const row=receiveMap.get(key)||{name:p?.name||'صنف',qty:0,value:0,unit:p?.unit||'وحدة'};
+      const price=Number(x.unit_price_snapshot??x.unit_price??p?.unit_price??0);
+      row.qty+=Number(x.quantity||0);
+      row.value+=Number(x.quantity||0)*price;
+      receiveMap.set(key,row);
+    });
+    const topReceipts=[...receiveMap.values()].sort((a,b)=>b.qty-a.qty).slice(0,5);
+    $('reportTopReceipts').innerHTML=topReceipts.length
+      ? topReceipts.map((x,i)=>`<div class="report-top-item"><div><div class="name">${i+1}. ${esc(x.name)}</div><div class="meta">${num(x.qty)} ${esc(x.unit)} · ${money(x.value)}</div></div><div class="value">${num(x.qty)}</div></div>`).join('')
+      : '<div class="empty">ماكو استلام ضمن الفترة.</div>';
 
-  // Top received items in the selected period.
-  const receiveMap=new Map();
-  periodReceipts.forEach(x=>{
-    const p=productById(x.product_id);
-    const key=x.product_id||p?.id||p?.name||'unknown';
-    const row=receiveMap.get(key)||{name:p?.name||'صنف',qty:0,value:0,unit:p?.unit||'وحدة'};
-    const price=Number(x.unit_price_snapshot||x.unit_price||p?.unit_price||0);
-    row.qty+=Number(x.quantity||0);
-    row.value+=Number(x.quantity||0)*price;
-    receiveMap.set(key,row);
-  });
-  const topReceipts=[...receiveMap.values()].sort((a,b)=>b.qty-a.qty).slice(0,5);
-  $('reportTopReceipts').innerHTML=topReceipts.length
-    ? topReceipts.map((x,i)=>`<div class="report-top-item"><div><div class="name">${i+1}. ${esc(x.name)}</div><div class="meta">${num(x.qty)} ${esc(x.unit)} · ${money(x.value)}</div></div><div class="value">${num(x.qty)}</div></div>`).join('')
-    : '<div class="empty">ماكو استلام ضمن الفترة.</div>';
-
-  // Detailed issue list for the selected period.
-  const el=$('reportIssues');
-  if(!periodIssues.length){
-    el.innerHTML='<div class="empty">ماكو عمليات صرف ضمن الفترة المحددة.</div>';
-    return;
+    // Detailed issue list for the selected period.
+    const el=$('reportIssues');
+    if(!periodIssues.length){
+      el.innerHTML='<div class="empty">ماكو عمليات صرف ضمن الفترة المحددة.</div>';
+      return;
+    }
+    el.innerHTML=periodIssues
+      .slice()
+      .sort((a,b)=>new Date(b.created_at)-new Date(a.created_at))
+      .map(x=>{
+        const p=x.product||productById(x.product_id);
+        const value=Number(x.quantity||0)*Number(x.unit_price_snapshot??p?.unit_price??0);
+        return `<div class="notice"><div class="notice-row"><div class="ni">📤</div><div><b class="red">${esc(p?.name||'صنف')}</b><small>الكمية: ${num(x.quantity)} ${esc(p?.unit||'وحدة')} · المبلغ: ${money(value)} · ${new Date(x.created_at).toLocaleString('ar-IQ',{timeZone:'Asia/Baghdad'})} · ${esc(x.received_by_name||'')}</small></div></div></div>`;
+      }).join('');
+  }catch(e){
+    if(!isCurrent())return;
+    reportUnavailable();
+    $('reportStatus').textContent='تعذر تحميل التقرير كاملًا. أعد المحاولة.';
+    console.error('report load failed:',e);
   }
-  el.innerHTML=periodIssues
-    .slice()
-    .sort((a,b)=>new Date(b.created_at)-new Date(a.created_at))
-    .map(x=>{
-      const p=productById(x.product_id);
-      const value=Number(x.quantity||0)*Number(x.unit_price_snapshot||p?.unit_price||0);
-      return `<div class="notice"><div class="notice-row"><div class="ni">📤</div><div><b class="red">${esc(p?.name||'صنف')}</b><small>الكمية: ${num(x.quantity)} ${esc(p?.unit||'وحدة')} · المبلغ: ${money(value)} · ${new Date(x.created_at).toLocaleString('ar-IQ')} · ${esc(x.received_by_name||'')}</small></div></div></div>`;
-    }).join('');
 }
 function loadWeeklyReport(){
   if($('reportPeriod'))$('reportPeriod').value='week';
@@ -1880,4 +1907,5 @@ async function createBackup(){
 </script>
 
 </html>
+
 
