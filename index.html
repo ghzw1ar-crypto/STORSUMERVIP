@@ -390,10 +390,10 @@ body{min-height:100vh}
     <div class="muted" id="reportTitle">تقرير اليوم</div>
     <div id="reportIssueValue" class="report-big">0 د.ع</div>
     <div class="report-grid">
-      <div class="mini"><small>الكمية المصروفة</small><b id="reportIssueQty">0</b></div>
+      <div class="mini"><small>الصرف حسب الوحدة</small><b id="reportIssueQty">0</b></div>
       <div class="mini"><small>عمليات الصرف</small><b id="reportIssueCount">0</b></div>
       <div class="mini"><small>قيمة الدخول</small><b id="reportReceiveValue">0 د.ع</b></div>
-      <div class="mini"><small>كمية الدخول</small><b id="reportReceiveQty">0</b></div>
+      <div class="mini"><small>الاستلام حسب الوحدة</small><b id="reportReceiveQty">0</b></div>
     </div>
   </div>
   <div class="card">
@@ -403,7 +403,7 @@ body{min-height:100vh}
 
   <div class="report-insights">
     <div class="report-insight">
-      <small>📈 صافي الكمية</small>
+      <small>الصافي حسب الوحدة</small>
       <b id="reportNetQty">0</b>
     </div>
     <div class="report-insight">
@@ -421,22 +421,26 @@ body{min-height:100vh}
   </div>
 
   <div class="card report-top-card">
+    <div class="section-title compact"><h2>تسويات الجرد</h2></div>
+    <div id="reportAdjustments" class="muted">—</div>
+  </div>
+  <div class="card report-top-card">
     <div class="section-title compact"><h2>تقرير الأقسام والشيفات</h2></div>
     <p class="muted" style="font-size:12px">يعتمد الجدول على فترة التقرير المختارة أعلاه. اختر «تقرير الأسبوع» للمقارنة الأسبوعية.</p>
     <div class="mini"><small>القسم الأكثر صرفًا بالمبلغ</small><b id="reportDepartmentLeader">—</b></div>
-    <div class="row"><span>إجمالي قيمة الصرف</span><b id="reportDepartmentTotal">—</b></div>
+    <div class="row"><span>إجمالي صرف الأقسام</span><b id="reportDepartmentTotal">—</b></div>
     <div id="reportDepartmentBody" class="dept-sections"></div>
     <p id="reportDepartmentUnassigned" class="muted" style="font-size:11px"></p>
-    <p class="muted" style="font-size:11px">المبلغ = الكمية × سعر الوحدة المسجل عند الصرف. الحركات القديمة بلا سعر مسجل تعتمد على السعر المتاح للصنف. النسبة من إجمالي قيمة الصرف، والصرف بلا قسم يُعرض منفصلًا.</p>
+    <p class="muted" style="font-size:11px">المبلغ = الكمية × سعر الوحدة المسجل عند الصرف. الحركات القديمة بلا سعر مسجل تعتمد على السعر المتاح للصنف. النسبة من صرف الأقسام المسجّلة، ويُعرض الصرف بلا قسم بشكل مستقل.</p>
     <div class="barcode-actions"><button id="departmentCsvBtn" onclick="exportDepartmentReport()" disabled>تصدير تقرير الأقسام CSV</button><button id="departmentPrintBtn" onclick="printDepartmentReport()" disabled>طباعة التقرير</button></div>
   </div>
   <div class="card report-top-card">
-    <div class="section-title compact"><h2>الأصناف الأكثر صرفاً</h2></div>
+    <div class="section-title compact"><h2>الأصناف الأعلى قيمةً في الصرف</h2></div>
     <div id="reportTopIssues"></div>
   </div>
 
   <div class="card report-top-card">
-    <div class="section-title compact"><h2>الأصناف الأكثر استلاماً</h2></div>
+    <div class="section-title compact"><h2>الأصناف الأعلى قيمةً في الاستلام</h2></div>
     <div id="reportTopReceipts"></div>
   </div>
 
@@ -1489,6 +1493,31 @@ async function fetchReportRows(table,from,to,snapshot,isCurrent){
   }
   return null;
 }
+function isReportAdjustment(row){
+  const reason=String(row.reason||'').trim();
+  const note=String(row.note||'').trim();
+  if(row.department_name||String(row.received_by_name||'').trim()&&!['جرد فعلي','تسوية جرد فعلي'].includes(row.received_by_name.trim()))return false;
+  return /^(?:تسوية جرد(?: فعلي)?|جرد فعلي)$/.test(reason)||
+    /^(?:تسوية (?:جلسة )?جرد|جلسة جرد|الجرد الفعلي|جرد فعلي)(?:$|[ :])/u.test(note);
+}
+function reportMeasure(rows){
+  const units=new Map();
+  let value=0;
+  for(const row of rows){
+    const product=row.product||productById(row.product_id);
+    const unit=String(product?.unit||'وحدة').trim()||'وحدة';
+    const quantity=Number(row.quantity||0);
+    units.set(unit,(units.get(unit)||0)+quantity);
+    value+=quantity*Number(row.unit_price_snapshot??product?.unit_price??0);
+  }
+  return {units,value};
+}
+function reportUnitText(units){
+  return [...units].filter(([,quantity])=>quantity!==0)
+    .sort(([left],[right])=>left.localeCompare(right,'ar'))
+    .map(([unit,quantity])=>num(quantity)+' '+unit).join(' · ')||'0';
+}
+
 let departmentReport=null;
 function summarizeDepartments(issues){
  const groups=new Map();const unassigned={name:'صرف بلا قسم محدد',count:0,value:0,products:new Set(),recipients:new Map()};
@@ -1509,8 +1538,9 @@ function summarizeDepartments(issues){
   group.count++;group.value+=value;group.products.add(issue.product_id);total+=value;
  }
  const recipients=group=>[...group.recipients.values()].sort((a,b)=>b.value-a.value||a.name.localeCompare(b.name,'ar')).map(r=>({...r,products:[...r.products.values()].sort((a,b)=>b.value-a.value||a.name.localeCompare(b.name,'ar'))}));
- const rows=[...groups.values()].sort((a,b)=>b.value-a.value||a.name.localeCompare(b.name,'ar')).map((x,i)=>({name:x.name,recipients:recipients(x),rank:i+1,count:x.count,items:x.products.size,value:x.value,share:total?x.value/total*100:0}));
- return {rows,total,unassigned:{name:unassigned.name,recipients:recipients(unassigned),rank:'—',count:unassigned.count,items:unassigned.products.size,value:unassigned.value,share:total?unassigned.value/total*100:0}};
+ const assignedTotal=[...groups.values()].reduce((sum,group)=>sum+group.value,0);
+ const rows=[...groups.values()].sort((a,b)=>b.value-a.value||a.name.localeCompare(b.name,'ar')).map((x,i)=>({name:x.name,recipients:recipients(x),rank:i+1,count:x.count,items:x.products.size,value:x.value,share:assignedTotal?x.value/assignedTotal*100:0}));
+ return {rows,total,assignedTotal,unassigned:{name:unassigned.name,recipients:recipients(unassigned),rank:'—',count:unassigned.count,items:unassigned.products.size,value:unassigned.value,share:total?unassigned.value/total*100:0}};
 }
 function clearDepartmentReport(){
  departmentReport=null;
@@ -1531,7 +1561,7 @@ function departmentSectionsHtml(report,printing=false){
    const body='<table class="dept-item-table"><thead><tr><th>الصنف</th><th>الكمية</th><th>المبلغ</th></tr></thead><tbody>'+r.products.map(p=>'<tr><td>'+esc(p.name)+'</td><td>'+num(p.quantity)+' '+esc(p.unit)+'</td><td>'+esc(money(p.value))+'</td></tr>').join('')+'</tbody></table>';
    return printing?'<div class="dept-chef-items"><h3>أصناف '+esc(r.name)+'</h3>'+body+'</div>':'<details class="dept-chef-items"><summary>أصناف '+esc(r.name)+' · '+num(r.products.length)+' أصناف</summary>'+body+'</details>';
   }).join('');
-  return '<article class="dept-section'+(unassigned?' dept-unassigned':'')+'"><header class="dept-section-head"><div class="dept-section-kicker">'+(unassigned?'حركات غير مرتبطة بقسم':'ترتيب الصرف بالمبلغ · '+num(group.rank))+'</div><h3 class="dept-section-title">'+esc(group.name)+'</h3><div class="dept-amount-label">إجمالي صرف القسم</div><div class="dept-section-amount">'+esc(money(group.value))+'</div><div class="dept-section-metrics"><div><b>'+num(group.recipients.length)+'</b>مستلمون</div><div><b>'+num(group.count)+'</b>عمليات صرف</div><div><b>'+num(group.items)+'</b>أصناف مختلفة</div></div></header><div class="dept-section-body"><h4 class="dept-section-label">الشيفات والمستلمون</h4><table class="dept-chef-table"><thead><tr><th>اسم المستلم</th><th>العمليات</th><th>المبلغ المستلم</th></tr></thead><tbody>'+chefs+'</tbody></table>'+details+'</div><footer class="dept-section-footer">'+(unassigned?'الحركات القديمة وتسويات الجرد التي لم يُسجّل لها قسم.':'الحصة من إجمالي الصرف: '+num(Number(group.share.toFixed(1)))+'٪')+'</footer></article>';
+  return '<article class="dept-section'+(unassigned?' dept-unassigned':'')+'"><header class="dept-section-head"><div class="dept-section-kicker">'+(unassigned?'حركات غير مرتبطة بقسم':'ترتيب الصرف بالمبلغ · '+num(group.rank))+'</div><h3 class="dept-section-title">'+esc(group.name)+'</h3><div class="dept-amount-label">إجمالي صرف القسم</div><div class="dept-section-amount">'+esc(money(group.value))+'</div><div class="dept-section-metrics"><div><b>'+num(group.recipients.length)+'</b>مستلمون</div><div><b>'+num(group.count)+'</b>عمليات صرف</div><div><b>'+num(group.items)+'</b>أصناف مختلفة</div></div></header><div class="dept-section-body"><h4 class="dept-section-label">الشيفات والمستلمون</h4><table class="dept-chef-table"><thead><tr><th>اسم المستلم</th><th>العمليات</th><th>المبلغ المستلم</th></tr></thead><tbody>'+chefs+'</tbody></table>'+details+'</div><footer class="dept-section-footer">'+(unassigned?'حركات الصرف التي لم يُسجّل لها قسم.':'الحصة من صرف الأقسام: '+num(Number(group.share.toFixed(1)))+'٪')+'</footer></article>';
  }).join('');
 }
 function renderDepartmentReport(issues,from,to){
@@ -1540,9 +1570,9 @@ function renderDepartmentReport(issues,from,to){
  const top=report.rows[0];
  if(top&&top.value>0){const names=report.rows.filter(x=>x.value===top.value).map(x=>x.name);$('reportDepartmentLeader').textContent=names.join('، ')+' — '+money(top.value)+(names.length>1?' لكل قسم (تعادل)':'');}
  else $('reportDepartmentLeader').textContent=top?'لا توجد مبالغ صرف موجبة للأقسام':'لا توجد عمليات مرتبطة بقسم ضمن الفترة';
- $('reportDepartmentTotal').textContent=money(report.total);
+ $('reportDepartmentTotal').textContent=money(report.assignedTotal);
  $('reportDepartmentBody').innerHTML=departmentSectionsHtml(report)||'<div class="empty">لا توجد عمليات صرف ضمن الفترة.</div>';
- $('reportDepartmentUnassigned').textContent=report.unassigned.count?'صرف بلا قسم محدد: '+money(report.unassigned.value)+' من '+num(report.unassigned.count)+' عملية؛ يشمل الحركات القديمة وتسويات الجرد غير المرتبطة بقسم.':'';
+ $('reportDepartmentUnassigned').textContent=report.unassigned.count?'صرف بلا قسم محدد: '+money(report.unassigned.value)+' من '+num(report.unassigned.count)+' عملية.':'';
  for(const id of ['departmentCsvBtn','departmentPrintBtn'])$(id).disabled=false;
 }
 function activeDepartmentReport(){
@@ -1553,7 +1583,7 @@ function departmentReportDate(value){return new Date(value).toLocaleDateString('
 function exportDepartmentReport(){
  const report=activeDepartmentReport();if(!report)return;
  const cell=value=>'"'+String(typeof value==='string'&&/^[=+\-@\t\r]/.test(value)?"'"+value:value).replace(/"/g,'""')+'"';
- const rows=[['تقرير الأقسام والشيفات'],['من',departmentReportDate(report.from)],['إلى',departmentReportDate(report.to)],['إجمالي قيمة الصرف بالدينار العراقي',report.total]];
+ const rows=[['تقرير الأقسام والشيفات'],['من',departmentReportDate(report.from)],['إلى',departmentReportDate(report.to)],['إجمالي صرف الأقسام بالدينار العراقي',report.assignedTotal],['صرف بلا قسم بالدينار العراقي',report.unassigned.value]];
  for(const group of departmentRows(report)){
   rows.push([],['القسم',group.name],['إجمالي صرف القسم د.ع',group.value],['اسم المستلم','عمليات الصرف','المبلغ المستلم د.ع']);
   for(const recipient of group.recipients)rows.push([recipient.name,recipient.count,recipient.value]);
@@ -1566,7 +1596,7 @@ function exportDepartmentReport(){
 function printDepartmentReport(){
  const report=activeDepartmentReport();if(!report)return;
  const w=window.open('','_blank');if(!w){toast('اسمح بفتح نافذة الطباعة');return;}
- w.document.write('<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>تقرير صرف الأقسام</title><style>.dept-sections{display:grid;gap:18px;margin-top:18px}.dept-section{background:#111418;border:1px solid #343b45;border-radius:18px;overflow:hidden;text-align:right}.dept-section-head{padding:18px 16px;background:linear-gradient(125deg,#27221d,#1a1d22);border-right:4px solid var(--orange,#f28b42)}.dept-section-kicker{font-size:10px;letter-spacing:.03em;color:#c8a67e;margin-bottom:7px}.dept-section-title{font-size:21px;line-height:1.5;margin:0 0 12px;color:#fff;overflow-wrap:anywhere}.dept-amount-label{font-size:11px;color:#aeb5be;margin-bottom:4px}.dept-section-amount{font-size:25px;font-weight:900;color:var(--orange,#f28b42);font-variant-numeric:tabular-nums}.dept-section-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:15px}.dept-section-metrics div{border-top:1px solid #44403c;padding-top:9px;font-size:11px;color:#aeb5be}.dept-section-metrics b{display:block;color:#fff;font-size:17px;margin-bottom:4px}.dept-section-body{padding:16px 12px}.dept-section-label{font-weight:800;font-size:14px;margin:0 0 12px}.dept-chef-table,.dept-item-table{width:100%;border-collapse:collapse;table-layout:fixed;text-align:right}.dept-chef-table th,.dept-chef-table td,.dept-item-table th,.dept-item-table td{border-bottom:1px solid #2d333c;padding:12px 6px;vertical-align:top;overflow-wrap:anywhere;line-height:1.7}.dept-chef-table th,.dept-item-table th{font-size:10px;font-weight:400;color:#a6afbc}.dept-chef-table td{font-size:12px}.dept-chef-table th:first-child{width:43%}.dept-chef-table th:nth-child(2){width:17%}.dept-chef-table th:last-child{width:40%}.dept-chef-name{font-weight:800;color:#f6f7f9}.dept-chef-value{font-weight:800;font-variant-numeric:tabular-nums;color:#ffb47d}.dept-chef-items{margin-top:12px;border:1px solid #303741;border-radius:11px;background:#181c22;padding:10px}.dept-chef-items summary{cursor:pointer;font-size:11px;line-height:1.8;color:#cad1dc;overflow-wrap:anywhere}.dept-item-table{font-size:11px;margin-top:9px}.dept-item-table th:first-child{width:42%}.dept-item-table th:nth-child(2){width:23%}.dept-item-table th:last-child{width:35%}.dept-section-footer{padding:12px 16px;background:#171b20;color:#aeb5be;font-size:11px;line-height:1.8}.dept-unassigned .dept-section-head{border-right-color:#7b8797;background:#1b2027}.dept-unassigned .dept-section-amount{color:#c6cdd8}@media(max-width:360px){.dept-section-head{padding:14px 12px}.dept-section-title{font-size:19px}.dept-section-amount{font-size:22px}.dept-section-body{padding:12px 8px}.dept-chef-table td{font-size:11px}} body{font-family:Tahoma,Arial;color:#111;font-size:12px}thead{display:table-header-group}.dept-section{background:white;border-color:#bbb;border-radius:0}.dept-section+.dept-section{break-before:page}.dept-section-head,.dept-unassigned .dept-section-head{background:#f5f5f5}.dept-section-title,.dept-chef-name,.dept-section-metrics b{color:#111}.dept-section-amount,.dept-unassigned .dept-section-amount,.dept-chef-value{color:#222}.dept-section-kicker,.dept-amount-label,.dept-section-metrics div,.dept-chef-table th,.dept-item-table th{color:#444}.dept-chef-items,.dept-section-footer{background:white;color:#444;border-color:#bbb}.dept-section-head,h3,h4,thead{break-after:avoid}tr{break-inside:avoid}.dept-sections{display:block}@page{size:A4 portrait;margin:12mm}</style></head><body><h1>تقرير الأقسام والشيفات</h1><p>من '+esc(departmentReportDate(report.from))+' إلى '+esc(departmentReportDate(report.to))+'</p><p>الأكثر صرفًا: '+esc($('reportDepartmentLeader').textContent)+'</p><p>إجمالي قيمة الصرف: '+esc(money(report.total))+'</p><div class="dept-sections">'+departmentSectionsHtml(report,true)+'</div><p>'+esc($('reportDepartmentUnassigned').textContent)+'</p><p>ترتيب الأقسام حسب قيمة الصرف بالدينار العراقي. الصرف بلا قسم يظهر منفصلًا.</p></body></html>');w.document.close();w.focus();setTimeout(()=>w.print(),300);
+ w.document.write('<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>تقرير صرف الأقسام</title><style>.dept-sections{display:grid;gap:18px;margin-top:18px}.dept-section{background:#111418;border:1px solid #343b45;border-radius:18px;overflow:hidden;text-align:right}.dept-section-head{padding:18px 16px;background:linear-gradient(125deg,#27221d,#1a1d22);border-right:4px solid var(--orange,#f28b42)}.dept-section-kicker{font-size:10px;letter-spacing:.03em;color:#c8a67e;margin-bottom:7px}.dept-section-title{font-size:21px;line-height:1.5;margin:0 0 12px;color:#fff;overflow-wrap:anywhere}.dept-amount-label{font-size:11px;color:#aeb5be;margin-bottom:4px}.dept-section-amount{font-size:25px;font-weight:900;color:var(--orange,#f28b42);font-variant-numeric:tabular-nums}.dept-section-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:15px}.dept-section-metrics div{border-top:1px solid #44403c;padding-top:9px;font-size:11px;color:#aeb5be}.dept-section-metrics b{display:block;color:#fff;font-size:17px;margin-bottom:4px}.dept-section-body{padding:16px 12px}.dept-section-label{font-weight:800;font-size:14px;margin:0 0 12px}.dept-chef-table,.dept-item-table{width:100%;border-collapse:collapse;table-layout:fixed;text-align:right}.dept-chef-table th,.dept-chef-table td,.dept-item-table th,.dept-item-table td{border-bottom:1px solid #2d333c;padding:12px 6px;vertical-align:top;overflow-wrap:anywhere;line-height:1.7}.dept-chef-table th,.dept-item-table th{font-size:10px;font-weight:400;color:#a6afbc}.dept-chef-table td{font-size:12px}.dept-chef-table th:first-child{width:43%}.dept-chef-table th:nth-child(2){width:17%}.dept-chef-table th:last-child{width:40%}.dept-chef-name{font-weight:800;color:#f6f7f9}.dept-chef-value{font-weight:800;font-variant-numeric:tabular-nums;color:#ffb47d}.dept-chef-items{margin-top:12px;border:1px solid #303741;border-radius:11px;background:#181c22;padding:10px}.dept-chef-items summary{cursor:pointer;font-size:11px;line-height:1.8;color:#cad1dc;overflow-wrap:anywhere}.dept-item-table{font-size:11px;margin-top:9px}.dept-item-table th:first-child{width:42%}.dept-item-table th:nth-child(2){width:23%}.dept-item-table th:last-child{width:35%}.dept-section-footer{padding:12px 16px;background:#171b20;color:#aeb5be;font-size:11px;line-height:1.8}.dept-unassigned .dept-section-head{border-right-color:#7b8797;background:#1b2027}.dept-unassigned .dept-section-amount{color:#c6cdd8}@media(max-width:360px){.dept-section-head{padding:14px 12px}.dept-section-title{font-size:19px}.dept-section-amount{font-size:22px}.dept-section-body{padding:12px 8px}.dept-chef-table td{font-size:11px}} body{font-family:Tahoma,Arial;color:#111;font-size:12px}thead{display:table-header-group}.dept-section{background:white;border-color:#bbb;border-radius:0}.dept-section+.dept-section{break-before:page}.dept-section-head,.dept-unassigned .dept-section-head{background:#f5f5f5}.dept-section-title,.dept-chef-name,.dept-section-metrics b{color:#111}.dept-section-amount,.dept-unassigned .dept-section-amount,.dept-chef-value{color:#222}.dept-section-kicker,.dept-amount-label,.dept-section-metrics div,.dept-chef-table th,.dept-item-table th{color:#444}.dept-chef-items,.dept-section-footer{background:white;color:#444;border-color:#bbb}.dept-section-head,h3,h4,thead{break-after:avoid}tr{break-inside:avoid}.dept-sections{display:block}@page{size:A4 portrait;margin:12mm}</style></head><body><h1>تقرير الأقسام والشيفات</h1><p>من '+esc(departmentReportDate(report.from))+' إلى '+esc(departmentReportDate(report.to))+'</p><p>الأكثر صرفًا: '+esc($('reportDepartmentLeader').textContent)+'</p><p>إجمالي صرف الأقسام: '+esc(money(report.assignedTotal))+'</p><div class="dept-sections">'+departmentSectionsHtml(report,true)+'</div><p>'+esc($('reportDepartmentUnassigned').textContent)+'</p><p>ترتيب الأقسام حسب قيمة الصرف بالدينار العراقي. الصرف بلا قسم يظهر منفصلًا.</p></body></html>');w.document.close();w.focus();setTimeout(()=>w.print(),300);
 }
 
 function reportUnavailable(){
@@ -1577,6 +1607,7 @@ function reportUnavailable(){
 
 function clearReportValues(){
   clearDepartmentReport();
+  if($('reportAdjustments'))$('reportAdjustments').textContent='—';
   const values={
     reportIssueValue:'0 د.ع',reportIssueQty:'0',reportIssueCount:'0',
     reportReceiveQty:'0',reportReceiveValue:'0 د.ع',reportNetQty:'0',
@@ -1620,38 +1651,39 @@ async function loadSelectedReport(){
   $('reportStatus').textContent='جاري تحميل جميع عمليات الفترة…';
   try{
     const snapshot=new Date().toISOString();
-    const [periodIssues,periodReceipts]=await Promise.all([
+    const [allIssues,allReceipts]=await Promise.all([
       fetchReportRows('stock_issues',from,to,snapshot,isCurrent),
       fetchReportRows('stock_receipts',from,to,snapshot,isCurrent)
     ]);
-    if(!isCurrent()||!periodIssues||!periodReceipts)return;
-    $('reportStatus').textContent='تم تحميل '+num(periodIssues.length+periodReceipts.length)+' عملية للفترة المحددة.';
-    const issueQty=periodIssues.reduce((a,x)=>a+Number(x.quantity||0),0);
-    const issueValue=periodIssues.reduce((a,x)=>{
-      const p=x.product||productById(x.product_id);
-      return a+Number(x.quantity||0)*Number(x.unit_price_snapshot??p?.unit_price??0);
-    },0);
+    if(!isCurrent()||!allIssues||!allReceipts)return;
+    const periodIssues=allIssues.filter(row=>!isReportAdjustment(row));
+    const periodReceipts=allReceipts.filter(row=>!isReportAdjustment(row));
+    const decreases=allIssues.filter(isReportAdjustment);
+    const increases=allReceipts.filter(isReportAdjustment);
+    const totalMoves=allIssues.length+allReceipts.length;
+    $('reportStatus').textContent='تم تحميل '+num(totalMoves)+' عملية للفترة المحددة.';
+    const issued=reportMeasure(periodIssues),received=reportMeasure(periodReceipts);
+    const netUnits=new Map(received.units);
+    for(const [unit,quantity] of issued.units)netUnits.set(unit,(netUnits.get(unit)||0)-quantity);
+    const netValue=received.value-issued.value;
 
-    const receiveQty=periodReceipts.reduce((a,x)=>a+Number(x.quantity||0),0);
-    const receiveValue=periodReceipts.reduce((a,x)=>{
-      const p=x.product||productById(x.product_id);
-      const price=Number(x.unit_price_snapshot??x.unit_price??p?.unit_price??0);
-      return a+Number(x.quantity||0)*price;
-    },0);
-
-    $('reportIssueValue').textContent=money(issueValue);
-    $('reportIssueQty').textContent=num(issueQty);
+    $('reportIssueValue').textContent=money(issued.value);
+    $('reportIssueQty').textContent=reportUnitText(issued.units);
     $('reportIssueCount').textContent=num(periodIssues.length);
-    $('reportReceiveQty').textContent=num(receiveQty);
-    $('reportReceiveValue').textContent=money(receiveValue);
-
-    // Summary indicators for exactly the selected date range.
-    const netQty=receiveQty-issueQty;
-    const netValue=receiveValue-issueValue;
-    $('reportNetQty').textContent=(netQty>=0?'+':'')+num(netQty);
+    $('reportReceiveQty').textContent=reportUnitText(received.units);
+    $('reportReceiveValue').textContent=money(received.value);
+    $('reportNetQty').textContent=reportUnitText(netUnits);
     $('reportNetValue').textContent=(netValue>=0?'+':'−')+money(Math.abs(netValue));
     $('reportReceiveCount').textContent=num(periodReceipts.length);
-    $('reportTotalMoves').textContent=num(periodIssues.length+periodReceipts.length);
+    $('reportTotalMoves').textContent=num(totalMoves);
+    if(decreases.length||increases.length){
+      const up=reportMeasure(increases),down=reportMeasure(decreases);
+      $('reportAdjustments').innerHTML=
+        '<div class="row"><span>زيادة الجرد · '+num(increases.length)+' حركة</span><b>'+esc(reportUnitText(up.units))+' · '+esc(money(up.value))+'</b></div>'+
+        '<div class="row"><span>نقص الجرد · '+num(decreases.length)+' حركة</span><b>'+esc(reportUnitText(down.units))+' · '+esc(money(down.value))+'</b></div>';
+    }else{
+      $('reportAdjustments').textContent='لا توجد تسويات جرد في الفترة المحددة.';
+    }
     renderDepartmentReport(periodIssues,from,to);
 
     // Top issued items in the selected period.
@@ -1664,9 +1696,9 @@ async function loadSelectedReport(){
       row.value+=Number(x.quantity||0)*Number(x.unit_price_snapshot??p?.unit_price??0);
       issueMap.set(key,row);
     });
-    const topIssues=[...issueMap.values()].sort((a,b)=>b.qty-a.qty).slice(0,5);
+    const topIssues=[...issueMap.values()].sort((a,b)=>b.value-a.value).slice(0,5);
     $('reportTopIssues').innerHTML=topIssues.length
-      ? topIssues.map((x,i)=>`<div class="report-top-item"><div><div class="name">${i+1}. ${esc(x.name)}</div><div class="meta">${num(x.qty)} ${esc(x.unit)} · ${money(x.value)}</div></div><div class="value">${num(x.qty)}</div></div>`).join('')
+      ? topIssues.map((x,i)=>`<div class="report-top-item"><div><div class="name">${i+1}. ${esc(x.name)}</div><div class="meta">${num(x.qty)} ${esc(x.unit)} · ${money(x.value)}</div></div><div class="value">${money(x.value)}</div></div>`).join('')
       : '<div class="empty">ماكو صرف ضمن الفترة.</div>';
 
     // Top received items in the selected period.
@@ -1680,9 +1712,9 @@ async function loadSelectedReport(){
       row.value+=Number(x.quantity||0)*price;
       receiveMap.set(key,row);
     });
-    const topReceipts=[...receiveMap.values()].sort((a,b)=>b.qty-a.qty).slice(0,5);
+    const topReceipts=[...receiveMap.values()].sort((a,b)=>b.value-a.value).slice(0,5);
     $('reportTopReceipts').innerHTML=topReceipts.length
-      ? topReceipts.map((x,i)=>`<div class="report-top-item"><div><div class="name">${i+1}. ${esc(x.name)}</div><div class="meta">${num(x.qty)} ${esc(x.unit)} · ${money(x.value)}</div></div><div class="value">${num(x.qty)}</div></div>`).join('')
+      ? topReceipts.map((x,i)=>`<div class="report-top-item"><div><div class="name">${i+1}. ${esc(x.name)}</div><div class="meta">${num(x.qty)} ${esc(x.unit)} · ${money(x.value)}</div></div><div class="value">${money(x.value)}</div></div>`).join('')
       : '<div class="empty">ماكو استلام ضمن الفترة.</div>';
 
     // Detailed issue list for the selected period.
@@ -2224,6 +2256,7 @@ async function downloadBeforeRestore(id){
 </script>
 
 </html>
+
 
 
 

@@ -21,7 +21,27 @@ function setup(data={stock_issues:[],stock_receipts:[]},cap=200){
  issues.push(movement(5002,{created_at:'2025-01-15T21:00:00.000000+00:00',quantity:1000}));
  issues.push(movement(5003,{created_at:'2025-01-14T20:59:59.999999+00:00',quantity:1000}));
  const a=setup({stock_issues:issues,stock_receipts:Array.from({length:601},(_,i)=>movement(i+1,{quantity:2,unit_price_snapshot:3}))},73);
- await a.run();assert.equal(a.get('reportIssueCount').textContent,'1207');assert.equal(a.get('reportIssueQty').textContent,'1210');assert.equal(a.get('reportIssueValue').textContent,'2416');assert.equal(a.get('reportReceiveCount').textContent,'601');assert.equal(a.get('reportReceiveValue').textContent,'3606');assert.equal(a.get('reportTotalMoves').textContent,'1808');assert(a.get('reportIssues').innerHTML.includes('Archived product'));assert(a.calls.some(x=>decodeURIComponent(x).includes('123456')));assert(a.calls.length>20);
+ await a.run();assert.equal(a.get('reportIssueCount').textContent,'1207');assert.equal(a.get('reportIssueQty').textContent,'1210 kg');assert.equal(a.get('reportIssueValue').textContent,'2416');assert.equal(a.get('reportReceiveCount').textContent,'601');assert.equal(a.get('reportReceiveValue').textContent,'3606');assert.equal(a.get('reportTotalMoves').textContent,'1808');assert(a.get('reportIssues').innerHTML.includes('Archived product'));assert(a.calls.some(x=>decodeURIComponent(x).includes('123456')));assert(a.calls.length>20);
+ const mixed=setup({stock_issues:[
+ movement(1,{department_name:'المطبخ',quantity:4,unit_price_snapshot:20}),
+ movement(2,{department_name:'المشويات',product:{name:'علبة',unit:'حبة'},quantity:20,unit_price_snapshot:1}),
+ movement(3,{reason:'تسوية جرد',received_by_name:'جرد فعلي',quantity:100}),
+ movement(4,{quantity:10,received_by_name:'علي',note:'جرد فعلي',unit_price_snapshot:2})
+ ],stock_receipts:[movement(5,{note:'تسوية جلسة جرد 123',quantity:7}),movement(6,{quantity:8})]});
+ await mixed.run();
+ assert.equal(mixed.get('reportIssueCount').textContent,'3');
+ assert.equal(mixed.get('reportReceiveCount').textContent,'1');
+ assert.equal(mixed.get('reportIssueValue').textContent,'120');
+ assert.equal(mixed.get('reportDepartmentTotal').textContent,'100');
+ assert.match(mixed.get('reportDepartmentBody').innerHTML,/80٪/);
+ assert.equal(mixed.get('reportTotalMoves').textContent,'6');
+ assert.match(mixed.get('reportIssueQty').textContent,/14 kg/);
+ assert.match(mixed.get('reportIssueQty').textContent,/20 حبة/);
+ assert.match(mixed.get('reportNetQty').textContent,/-6 kg/);
+ assert.match(mixed.get('reportNetQty').textContent,/-20 حبة/);
+ assert.match(mixed.get('reportAdjustments').innerHTML,/100 kg/);
+ assert.match(mixed.get('reportAdjustments').innerHTML,/7 kg/);
+ console.log('PASS: adjustments excluded from both sides, unit totals and net, unassigned spend excluded from department shares');
  const b=setup();await b.run();assert.equal(b.get('reportTotalMoves').textContent,'0');
  b.get('reportStartDate').value='2025-02-30';await b.run();assert.equal(b.get('reportTotalMoves').textContent,'—');assert(b.get('reportRangeError').textContent);
  b.get('reportStartDate').value='2025-01-16';b.get('reportEndDate').value='2025-01-15';await b.run();assert.equal(b.get('reportTotalMoves').textContent,'—');
