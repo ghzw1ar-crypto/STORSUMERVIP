@@ -341,7 +341,7 @@ body{min-height:100vh}
   <div class="bar"><button class="back" onclick="showScreen('dashboard')">‹</button><div class="title">دخول البضاعة</div><span>📥</span></div>
   <div class="card">
     <div class="field"><label>اسم الصنف *</label><input id="receiveName" placeholder="مثلاً: ماء لايف"></div>
-    <div class="field"><label>الباركود</label><input id="receiveBarcode" inputmode="numeric" placeholder="اتركه فارغاً للتوليد التلقائي" oninput="previewReceiveBarcode()"></div>
+    <div class="field"><label>الباركود</label><input id="receiveBarcode" inputmode="numeric" placeholder="اتركه فارغاً للتوليد التلقائي" oninput="receiptMatchedBarcode=null;previewReceiveBarcode()" onblur="lookupReceiptBarcode().catch(e=>{$('receiveStatus').textContent=e.message})"></div>
     <button class="secondary" type="button" onclick="generateReceiveBarcode()">🔄 توليد باركود جديد</button>
     <div class="barcode-preview" id="receiveBarcodePreview"><div class="muted">سيظهر الباركود هنا تلقائياً</div></div>
     <div class="barcode-help">إذا كان الصنف موجوداً استخدم باركوده الحالي. وإذا كان جديداً اترك الحقل فارغاً ليتم توليد باركود EAN-13 تلقائياً.</div>
@@ -1245,8 +1245,25 @@ function previewReceiveBarcode(){
   if(code)renderBarcodeInto('receiveBarcodePreview',code);else $('receiveBarcodePreview').innerHTML='<div class="muted">سيتم توليد باركود تلقائياً عند الحفظ</div>';
 }
 function generateReceiveBarcode(){
+  receiptMatchedBarcode=null;receiptLookupSequence++;
   const code=generateEAN13();$('receiveBarcode').value=code;renderBarcodeInto('receiveBarcodePreview',code);toast('تم توليد باركود جديد ✓');
 }
+let receiptMatchedBarcode=null,receiptLookupSequence=0;
+async function lookupReceiptBarcode(){
+  const code=$('receiveBarcode').value.trim().replace(/\D/g,'');
+  if(!code||receiptMatchedBarcode===code)return;
+  const sequence=++receiptLookupSequence;
+  const rows=await api('products?select=id,name,barcode,unit,category,min_stock,unit_price,active&barcode=eq.'+encodeURIComponent(code)+'&limit=1');
+  if(sequence!==receiptLookupSequence||$('receiveBarcode').value.trim().replace(/\D/g,'')!==code)return;
+  if(rows.length){
+    const p=rows[0];if(p.active===false)throw Error('الصنف معطل. فعّله من إدارة الأصناف قبل الاستلام.');
+    $('receiveName').value=p.name;$('receiveUnit').value=p.unit;$('receiveCategory').value=p.category||'';
+    $('receivePrice').value=p.unit_price;$('receiveMin').value=p.min_stock;
+    $('receiveStatus').textContent='صنف موجود: '+p.name+' — ستُضاف الكمية إلى رصيده الحالي.';
+    receiptMatchedBarcode=code;
+  }
+}
+
 let receiptSaving=false;
 const pendingReceiptKey=()=> 'sumer_pending_receipt_v1_'+(currentUser?.id||'');
 function restorePendingReceipt(){
@@ -1265,6 +1282,8 @@ function restorePendingReceipt(){
 async function saveReceipt(){
   if(receiptSaving)return;
   if(!roleAllowed('receive')){toast('ليس لديك صلاحية الاستلام');return;}
+  try{if(!localStorage.getItem(pendingReceiptKey()))await lookupReceiptBarcode();}catch(e){$('receiveStatus').textContent=e.message;return;}
+  if(receiptSaving)return;
   const name=$('receiveName').value.trim();
   let barcode=$('receiveBarcode').value.trim().replace(/\D/g,'');
   const unit=$('receiveUnit').value,category=$('receiveCategory').value.trim()||null;
@@ -1301,8 +1320,8 @@ async function saveReceipt(){
     localStorage.removeItem(pendingReceiptKey());
     $('receiveSuccess').classList.remove('hidden');
     document.querySelector('#receive>.card').classList.add('hidden');
-    $('receivedSummary').textContent=name+' — '+barcode;
-    $('receivedQty').textContent=num(quantity)+' '+unit;
+    $('receivedSummary').textContent=(result.product_name||name)+' — '+barcode;
+    $('receivedQty').textContent=num(quantity)+' '+(result.unit||unit);
     $('receivedPrice').textContent=money(price);$('receivedTotal').textContent=money(quantity*price);
     $('receiveStatus').textContent='';
     renderBarcodeInto('receivedBarcodePreview',barcode);
@@ -1311,9 +1330,9 @@ async function saveReceipt(){
     await loadAll();
   }catch(e){
     let code;try{code=JSON.parse(e.message).code}catch{}
-    if(['22023','42501','23503','23502','23514','P0001'].includes(code)){
+    if(['22023','42501','23503','23502','23505','23514','P0001'].includes(code)){
       localStorage.removeItem(pendingReceiptKey());
-      $('receiveStatus').textContent='لم يتم الحفظ: '+e.message;
+      $('receiveStatus').textContent=code==='23505'?'الاسم أو الباركود موجود مسبقًا. أدخل الباركود القديم لإضافة الكمية إلى الصنف الموجود.':'لم يتم الحفظ: '+e.message;
     }else{
       $('receiveStatus').textContent=saved?'تم حفظ الاستلام، لكن تعذر تحديث العرض. أعد فتح التطبيق.':
         'لم يتأكد الحفظ. أعد المحاولة بنفس البيانات؛ لن تتكرر الكمية. '+String(e.message||e);
@@ -1358,6 +1377,7 @@ function downloadReceivedBarcode(){
   const data=new XMLSerializer().serializeToString(svg);const blob=new Blob([data],{type:'image/svg+xml;charset=utf-8'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='barcode-'+$('receiveBarcode').value+'.svg';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 function resetReceive(clear=true){
+  if(clear){receiptMatchedBarcode=null;receiptLookupSequence++;}
   $('receiveSuccess').classList.add('hidden');document.querySelector('#receive>.card').classList.remove('hidden');$('receiveStatus').textContent='';
   if(clear){['receiveName','receiveBarcode','receiveCategory','receiveQty','receivePrice','receiveNote'].forEach(id=>$(id).value='');$('receiveMin').value='0';$('receiveUnit').value='حبة';previewReceiveBarcode()}
 }
@@ -2158,6 +2178,7 @@ async function downloadBeforeRestore(id){
 </script>
 
 </html>
+
 
 
 
