@@ -1,8 +1,8 @@
 const fs=require('fs'),vm=require('vm'),assert=require('assert/strict');
 const s=fs.readFileSync(require('path').join(__dirname,'..','index.html'),'utf8');
 const el=new Map(),get=id=>{if(!el.has(id))el.set(id,{value:'',innerHTML:'',classList:{toggle(){},add(){},remove(){}}});return el.get(id);};
-let saved,calls=[],warnings=[],data=new Map();
-const c={$:get,esc:String,num:String,money:String,currentRole:'warehouse',currentUser:{id:'me'},product:{id:'p',name:'طحين',unit:'كيلو'},stockRow:{warehouse_id:'w',quantity:5},qty:2,roleAllowed:()=>true,crypto:require('crypto'),document:{querySelector:()=>({})},localStorage:{getItem:k=>data.get(k)||null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)},loadAll:async()=>{},toast(){},alert:m=>warnings.push(m),api:async(path,opts)=>{calls.push(path);if(path.endsWith('inventory_departments_v1'))return [{id:'d',name:'المطبخ'}];if(path.endsWith('manage_department_recipients'))return [{id:'x',name:'علي',active:true},{id:'y',name:'قديم',active:false}];saved=JSON.parse(opts.body);return {success:true,remaining:3,department:'المطبخ',recipient_name:'علي'};},productById:()=>null};
+let saved,calls=[],warnings=[],data=new Map(), rpcError, recorded, rpcResult={success:true,remaining:3,department:'المطبخ',recipient_name:'علي'};
+const c={$:get,esc:String,num:String,money:String,currentRole:'warehouse',currentUser:{id:'me'},product:{id:'p',name:'طحين',unit:'كيلو'},stockRow:{warehouse_id:'w',quantity:5},qty:2,roleAllowed:()=>true,crypto:require('crypto'),document:{querySelector:()=>({})},localStorage:{getItem:k=>data.get(k)||null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)},loadAll:async()=>{},stopScanner(){},toast(){},alert:m=>warnings.push(m),api:async(path,opts)=>{calls.push(path);if(path.endsWith('inventory_departments_v1'))return [{id:'d',name:'المطبخ'}];if(path.endsWith('manage_department_recipients'))return [{id:'x',name:'علي',active:true},{id:'y',name:'قديم',active:false}];if(path.startsWith('stock_issues?'))return recorded?[recorded]:[];saved=JSON.parse(opts.body);if(rpcError)throw rpcError;return rpcResult;},productById:()=>null};
 vm.createContext(c);
 vm.runInContext(s.slice(s.indexOf('let issueDepartments='),s.indexOf('function resetIssue()'))+s.slice(s.indexOf('function summarizeDepartments('),s.indexOf('function clearDepartmentReport(')),c);
 (async()=>{await c.loadIssueDepartments();get('issueDepartment').value='d';await c.refreshRecipients();
@@ -10,4 +10,42 @@ vm.runInContext(s.slice(s.indexOf('let issueDepartments='),s.indexOf('function r
  const rows=c.summarizeDepartments([{recipient_id:'x',received_by_name:'علي',created_at:'2026-12-01',department_name:'المطبخ',quantity:1,unit_price_snapshot:10},{recipient_id:'x',received_by_name:'الشيف علي',created_at:'2026-12-02',department_name:'المطبخ',quantity:2,unit_price_snapshot:10}]);
  assert.equal(rows.rows[0].recipients.length,1);assert.equal(rows.rows[0].recipients[0].name,'الشيف علي');assert.equal(rows.rows[0].recipients[0].value,30);
  console.log('PASS: select active recipient and group renamed identity under one report total');
+ const key='sumer_department_issue_v1_me';
+ rpcError=new Error('connection lost after request');
+ await c.confirmIssue();
+ const pending=JSON.parse(data.get(key));
+ const originalBody=saved;
+ assert.equal(saved.p_request_id,pending.id);
+
+ // The next session has neither the item nor its stock row.
+ c.product=null;c.stockRow=null;c.qty=99;
+ rpcError=null;
+ rpcResult={success:true,replayed:true,department:'المطبخ',recipient_name:'علي'};
+ recorded={quantity:2,unit_price_snapshot:20,created_at:'2026-12-02T09:00:00Z',received_by_name:'علي',department_name:'المطبخ',product:{name:'طحين',unit:'كيلو'}};
+ calls=[];
+ await Promise.all([c.resumeDepartmentIssue(),c.resumeDepartmentIssue()]);
+ assert.deepEqual(saved,originalBody);
+ assert.deepEqual(calls,['rpc/issue_to_recipient','stock_issues?select=quantity,created_at,unit_price_snapshot,received_by_name,department_name,product:products(name,unit)&id=eq.'+pending.id+'&limit=1']);
+ assert.equal(data.has(key),false);
+ assert.equal(get('doneName').textContent,'طحين');
+ assert.equal(get('doneQty').textContent,'2 كيلو');
+ assert.equal(get('doneTotal').textContent,'40');
+ assert.equal(get('doneRemaining').textContent,'—');
+
+ // Older pending requests still use their original endpoint and original name.
+ const {p_recipient_id,...legacy}=pending.payload;
+ data.set(key,JSON.stringify({id:'legacy',payload:{...legacy,p_received_by_name:'مستلم قديم'}}));
+ rpcError=new Error('network unavailable');
+ await c.resumeDepartmentIssue();
+ assert.equal(data.has(key),true);
+ assert.equal(calls.at(-1),'rpc/issue_stock_to_department_v1');
+ assert.equal(saved.p_received_by_name,'مستلم قديم');
+ assert.equal(saved.p_request_id,'legacy');
+ rpcError=null;
+ recorded=null;
+ rpcResult={success:true,replayed:true,department:'المطبخ'};
+ await c.resumeDepartmentIssue();
+ assert.equal(get('doneReceiver').textContent,'مستلم قديم');
+ assert.equal(data.has(key),false);
+ console.log('PASS: recovery without cached stock, one replay, server details, and legacy retry after network failure');
 })().catch(e=>{console.error(e);process.exitCode=1});

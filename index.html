@@ -297,7 +297,7 @@ body{min-height:100vh}
     <div id="issueSearchResults" class="product-list"></div>
     <div class="field"><label>أو أدخل الباركود يدوياً</label><input id="manualBarcode" inputmode="numeric" placeholder="2005346503879"></div>
     <button class="secondary" onclick="manualLookup()">بحث بالباركود 🔎</button>
-    <button class="secondary" onclick="resumeDepartmentIssue()">استكمال الصرف السابق عند انقطاع الاتصال</button><div id="scanError" class="error"></div>
+    <button id="resumeIssueBtn" class="secondary" onclick="resumeDepartmentIssue()">استكمال الصرف السابق عند انقطاع الاتصال</button><div id="scanError" class="error"></div>
   </div>
 
   <div id="itemView" class="hidden">
@@ -1222,7 +1222,7 @@ function renderIssueQty(){
   $('remaining').textContent=num(Math.max(0,Number(stockRow?.quantity||0)-qty))+' '+(product?.unit||'وحدة');
 }
 let issueDepartments=[],issueSaving=false;
-const pendingDepartmentIssueKey=()=> 'sumer_department_issue_v1_'+currentUser.id;
+const pendingDepartmentIssueKey=actor=>'sumer_department_issue_v1_'+actor;
 async function loadIssueDepartments(){
  const rows=await api('rpc/inventory_departments_v1',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
  if(!Array.isArray(rows))throw Error('تعذر قراءة الأقسام');
@@ -1293,54 +1293,103 @@ async function addIssueDepartment(){
 }
 async function confirmIssue(resume=false){
  if(issueSaving)return;
- if(!roleAllowed('issue')){toast('ليس لديك صلاحية الصرف');return;}
- const department=$('issueDepartment').value;
- const recipient=departmentRecipients.find(x=>x.id===$('receiver').value&&x.active);
- if(!resume){
-  if(!department||!issueDepartments.some(x=>x.id===department)){alert('اختر القسم من القائمة');return;}
-  if(!recipient){alert('اختر مستلمًا فعالًا من القسم');return;}
+ const actor=currentUser?.id;
+ if(!actor||!roleAllowed('issue')){toast('ليس لديك صلاحية الصرف');return;}
+ const key=pendingDepartmentIssueKey(actor);
+ const confirmButton=document.querySelector('#itemView .primary');
+ const resumeButton=$('resumeIssueBtn');
+ const button=resume?resumeButton:confirmButton;
+ const buttonLabel=button.textContent;
+ issueSaving=true;
+ try{
+  let savedRequest=localStorage.getItem(key);
+  let request=JSON.parse(savedRequest||'null');
+  let unitPrice;
+  if(resume){
+   if(!request){toast('لا توجد عملية صرف معلقة');return;}
+  }else{
+   if(request)throw Error('استكمل عملية الصرف المعلقة من شاشة الصرف أولًا.');
+   const department=$('issueDepartment').value;
+   const recipient=departmentRecipients.find(x=>x.id===$('receiver').value&&x.active);
+   if(!department||!issueDepartments.some(x=>x.id===department)){alert('اختر القسم من القائمة');return;}
+   if(!recipient){alert('اختر مستلمًا فعالًا من القسم');return;}
+   if(!product||!stockRow){alert('حدد الصنف أولًا');return;}
+   if(!Number.isFinite(qty)||qty<=0||qty>Number(stockRow.quantity)){alert('الكمية غير صحيحة');return;}
+   unitPrice=product.unit_price;
+   request={
+    id:crypto.randomUUID(),
+    item:{name:product.name,unit:product.unit},
+    payload:{
+     p_warehouse_id:stockRow.warehouse_id,p_product_id:product.id,p_quantity:Number(qty),
+     p_recipient_id:recipient.id,p_department_id:department,p_reason:$('reason').value||null,
+     p_note:$('notes').value.trim()||null
+    }
+   };
+   savedRequest=JSON.stringify(request);
+   localStorage.setItem(key,savedRequest);
+  }
+
+  confirmButton.disabled=resumeButton.disabled=true;
+  button.textContent=resume?'جاري التحقق من الصرف…':'جاري تسجيل الصرف…';
+  stopScanner();
+  const clearSavedRequest=()=>{
+   if(localStorage.getItem(key)===savedRequest)localStorage.removeItem(key);
+  };
+  const payload=request.payload;
+  const endpoint=payload.p_recipient_id?'issue_to_recipient':'issue_stock_to_department_v1';
+  let result;
+  try{
+   result=await api('rpc/'+endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({p_request_id:request.id,...payload})});
+   if(!result?.success)throw Error('لم يصل تأكيد الصرف.');
+  }catch(error){
+   let detail;
+   try{detail=JSON.parse(error.message);}catch{}
+   if(['22023','23502','23503','23514','P0001'].includes(detail?.code))clearSavedRequest();
+   if(currentUser?.id===actor){
+    const retry=localStorage.getItem(key)?'\\nاستخدم استكمال الصرف السابق للتحقق من العملية نفسها.':'';
+    alert('تعذر تأكيد الصرف: '+(detail?.message||error.message)+retry);
+   }
+   return;
+  }
+
+  clearSavedRequest();
+  if(currentUser?.id!==actor)return;
+  let recorded;
+  if(resume||result.replayed){
+   // The RPC confirms the issue. Reading its saved details is optional.
+   try{
+    const fields='quantity,created_at,unit_price_snapshot,received_by_name,department_name,product:products(name,unit)';
+    const rows=await api('stock_issues?select='+fields+'&id=eq.'+encodeURIComponent(request.id)+'&limit=1');
+    recorded=rows[0];
+   }catch(error){console.warn('Could not load confirmed stock issue details',error);}
+  }
+  if(currentUser?.id!==actor)return;
+  stopScanner();
+  const item=recorded?.product||request.item||productById(payload.p_product_id);
+  const quantity=recorded?.quantity??payload.p_quantity;
+  const price=recorded?.unit_price_snapshot??unitPrice;
+  const unit=item?.unit?' '+item.unit:'';
+  $('scanView').classList.add('hidden');$('itemView').classList.add('hidden');$('successView').classList.remove('hidden');
+  $('scanError').textContent='';
+  $('doneName').textContent=item?.name||'—';
+  $('doneQty').textContent=num(quantity)+unit;
+  $('doneTotal').textContent=price==null?'—':money(Number(quantity)*Number(price));
+  $('doneRemaining').textContent=result.remaining==null?'—':num(result.remaining)+unit;
+  $('doneReceiver').textContent=recorded?.received_by_name||result.recipient_name||payload.p_received_by_name||'—';
+  $('doneDepartment').textContent=recorded?.department_name||result.department||'—';
+  const issuedAt=recorded?.created_at||(result.replayed?null:Date.now());
+  $('doneTime').textContent=issuedAt?new Date(issuedAt).toLocaleString('ar-IQ',{timeZone:'Asia/Baghdad'}):'—';
+  toast(result.replayed?'تم تأكيد الصرف السابق دون تكراره ✓':'تم تسجيل الصرف للمستلم والقسم ✓');
+  await loadAll();
+ }catch(error){
+  if(currentUser?.id===actor)alert(error.message);
+ }finally{
+  issueSaving=false;
+  confirmButton.disabled=resumeButton.disabled=false;
+  button.textContent=buttonLabel;
  }
- if(!product||!stockRow){alert('حدد الصنف أولًا');return;}
- if(!Number.isFinite(qty)||qty<=0||(!resume&&qty>Number(stockRow.quantity))){alert('الكمية غير صحيحة');return;}
- const btn=document.querySelector('#itemView .primary'),key=pendingDepartmentIssueKey();
- issueSaving=true;if(btn){btn.disabled=true;btn.textContent='جاري تسجيل الصرف…';}
- try{
-  const pending=JSON.parse(localStorage.getItem(key)||'null');
-  if(!resume&&pending)throw Error('استكمل عملية الصرف المعلقة من شاشة الصرف أولًا.');
-  if(resume&&!pending)throw Error('لا توجد عملية صرف معلقة.');
-  const request=pending||{id:crypto.randomUUID(),payload:{p_warehouse_id:stockRow.warehouse_id,p_product_id:product.id,p_quantity:Number(qty),p_recipient_id:recipient.id,p_department_id:department,p_reason:$('reason').value||null,p_note:$('notes').value.trim()||null}};
-  localStorage.setItem(key,JSON.stringify(request));
-  const endpoint=request.payload.p_recipient_id?'issue_to_recipient':'issue_stock_to_department_v1';
-  const result=await api('rpc/'+endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({p_request_id:request.id,...request.payload})});
-  if(!result?.success)throw Error('لم يصل تأكيد الصرف.');localStorage.removeItem(key);
-  $('itemView').classList.add('hidden');$('successView').classList.remove('hidden');
-  $('doneName').textContent=product.name;$('doneQty').textContent=num(qty)+' '+product.unit;
-  $('doneTotal').textContent=money(Number(qty)*Number(product.unit_price||0));
-  $('doneRemaining').textContent=result.remaining===undefined?'تم تأكيد الصرف السابق':num(result.remaining)+' '+product.unit;
-  $('doneReceiver').textContent=result.recipient_name||request.payload.p_received_by_name;$('doneDepartment').textContent=result.department;
-  $('doneTime').textContent=new Date().toLocaleString('ar-IQ',{timeZone:'Asia/Baghdad'});
-  toast(result.replayed?'تم تأكيد الصرف السابق دون تكراره ✓':'تم تسجيل الصرف للمستلم والقسم ✓');await loadAll();
- }catch(e){
-  let code;try{code=JSON.parse(e.message).code}catch{}
-  if(['22023','23502','23503','23514','42501','P0001'].includes(code))localStorage.removeItem(key);
-  alert('تعذر تأكيد الصرف: '+e.message+(localStorage.getItem(key)?'\nاستخدم استكمال الصرف السابق للتحقق دون تكرار الكمية.':''));
- }finally{issueSaving=false;if(btn){btn.disabled=false;btn.textContent='✓ تأكيد الصرف';}}
 }
-async function resumeDepartmentIssue(){
- if(issueSaving)return;
- try{
- const request=JSON.parse(localStorage.getItem(pendingDepartmentIssueKey())||'null');
- if(!request){toast('لا توجد عملية صرف معلقة');return;}
- await loadIssueDepartments();
- const p=request.payload;product=productById(p.p_product_id);
- stockRow=stock.find(x=>String(x.product_id)===p.p_product_id&&String(x.warehouse_id)===p.p_warehouse_id);
- if(!product||!stockRow)throw Error('الصنف السابق غير متاح. راجع سجل العمليات قبل المتابعة.');
- qty=p.p_quantity;
- $('issueDepartment').value=p.p_department_id;
- // Checking the persisted request can replay a successful issue even if current stock is now smaller.
- await confirmIssue(true);
- }catch(e){alert(e.message);}
-}
+function resumeDepartmentIssue(){return confirmIssue(true);}
 
 function resetIssue(){if(issueSaving)return;$('issueDepartment').value='';refreshRecipients();$('notes').value='';stopScanner();$('scanView').classList.remove('hidden');$('itemView').classList.add('hidden');$('successView').classList.add('hidden');$('scanError').textContent='';if($('manualBarcode'))$('manualBarcode').value='';if($('issueNameSearch'))$('issueNameSearch').value='';if($('issueSearchResults'))$('issueSearchResults').innerHTML='';product=null;stockRow=null;qty=1}
 
