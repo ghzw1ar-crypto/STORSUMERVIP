@@ -3,8 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>📋 سجل العمليات — Sumer Rest</title>
+<title>سجل العمليات — Sumer Rest</title>
 <link rel="stylesheet" href="./fonts/arabic.css">
+<link rel="stylesheet" href="./icons/ui.css">
 <style>
 :root{--bg:#101214;--panel:#17191d;--line:#2c3037;--text:#f5f5f5;--muted:#9da2aa;--orange:#f28b42;--green:#27c96f;--red:#ff5d5d;--yellow:#f6c453}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text)}
@@ -25,22 +26,22 @@ dialog::backdrop{background:#000a}dialog label{display:grid;gap:6px;margin:12px 
 </head>
 <body>
 <main>
-<div class="top"><a class="back" href="index.html">‹</a><div class="title">📋 سجل العمليات</div></div>
+<div class="top"><a class="back" href="index.html" aria-label="العودة للرئيسية"><svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg#chevron-right"></use></svg></a><div class="title"><svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg#clipboard"></use></svg> سجل العمليات</div></div>
 
 <div class="card">
 <div class="filters">
 <input id="search" aria-label="بحث في العمليات" placeholder="الصنف، الباركود، المستلم أو القسم" maxlength="160" oninput="scheduleSearch()">
 <select id="type" onchange="load()">
 <option value="">كل الحركات</option>
-<option value="issue">📤 صرف</option>
-<option value="receipt">📥 استلام</option>
-<option value="adjustment">⚖️ تسوية جرد</option>
+<option value="issue">صرف</option>
+<option value="receipt">استلام</option>
+<option value="adjustment">تسوية جرد</option>
 </select>
 <input id="from" type="date" aria-label="من تاريخ" onchange="load()">
 <input id="to" type="date" aria-label="إلى تاريخ" onchange="load()">
 </div>
-<button class="secondary" onclick="load()">↻ تحديث السجل</button>
-<button class="secondary" onclick="clearFilters()">✕ مسح الفلاتر</button>
+<button class="secondary" onclick="load()"><svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg#refresh"></use></svg> تحديث السجل</button>
+<button class="secondary" onclick="clearFilters()"><svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg#close"></use></svg> مسح الفلاتر</button>
 <div id="status" class="meta" role="status"></div>
 <div class="hint">يبدأ السجل بآخر ٧ أيام. غيّر التاريخين للبحث عن عمليات أقدم.</div>
 </div>
@@ -81,8 +82,8 @@ function iraqTime(v){try{return new Intl.DateTimeFormat('ar-IQ',{timeZone:'Asia/
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c]))}
 
 function operationLabel(t){
- if(t==='adjustment') return '⚖️ تسوية جرد';
- return t==='issue'?'📤 صرف':'📥 استلام';
+ if(t==='adjustment') return 'تسوية جرد';
+ return t==='issue'?'صرف':'استلام';
 }
 async function request(path,opts={}){
  const {url}=cfg();
@@ -169,11 +170,12 @@ function clearFilters(){
 function render(records,append){
  const html=records.map(x=>{
   const type=x.kind,sign=x.table==='stock_issues'?'−':'+';
+  const icon=type==='adjustment'?'scale':type==='issue'?'outbound':'inbound';
   const batchMatch=type==='issue'&&String(x.note||'').match(/(?:^|\n)سند صرف #([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?=\n|$)/i);
   const note=batchMatch?String(x.note).replace(batchMatch[0],'').trim():x.note;
   const batchButton=batchMatch?'<button type="button" class="secondary" data-issue-batch="'+esc(batchMatch[1])+'" data-issue-id="'+esc(x.id)+'">عرض سند الصرف '+esc(batchMatch[1].slice(0,8).toUpperCase())+'</button>':'';
   const editButton=role==='admin'?'<button class="secondary edit-quantity" data-table="'+esc(x.table)+'" data-id="'+esc(x.id)+'">تعديل الكمية وسجل التصحيحات</button>':'';
-  return '<article class="item"><div class="head"><b>'+esc(x.product?.name||'صنف غير معروف')+'</b><span class="type '+type+'">'+operationLabel(type)+'</span></div>'+
+  return '<article class="item"><div class="head"><b>'+esc(x.product?.name||'صنف غير معروف')+'</b><span class="type '+type+'">'+'<svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg#'+icon+'"></use></svg> '+operationLabel(type)+'</span></div>'+
    '<div class="meta">الكمية: <b>'+sign+esc(x.quantity)+'</b> '+esc(x.product?.unit||'')+
    ' · سعر الوحدة: '+esc(x.unit_price_snapshot??'—')+' د.ع<br>الباركود: '+esc(x.product?.barcode||'—')+
    '<br>المستلم: '+esc(x.received_by_name||'—')+' · القسم: '+esc(x.department_name||'—')+
