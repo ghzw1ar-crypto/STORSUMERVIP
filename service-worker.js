@@ -1,4 +1,4 @@
-const CACHE = 'sumer-rest-pwa-v7';
+const CACHE = 'sumer-rest-pwa-v8';
 
 const SHELL = [
   './',
@@ -7,6 +7,7 @@ const SHELL = [
   './operations-test.html',
   './fonts/arabic.css',
   './icons/ui.svg',
+  './icons/ui.svg?v=theme',
   './icons/ui.css',
   './theme.css',
   './theme.js',

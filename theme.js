@@ -14,7 +14,7 @@
     document.querySelectorAll('[data-theme-toggle]').forEach(button => {
       button.setAttribute('aria-label', label);
       button.title = label;
-      button.querySelector('use').setAttribute('href', './icons/ui.svg#' + icon);
+      button.querySelector('use').setAttribute('href', './icons/ui.svg?v=theme#' + icon);
       const caption = button.querySelector('[data-theme-label]');
       if (caption) caption.textContent = nextIsLight ? 'فاتح' : 'مظلم';
     });
