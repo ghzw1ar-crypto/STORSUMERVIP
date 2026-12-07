@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#101214">
+<title>نواقص الشراء — Sumer Rest</title>
+<link rel="stylesheet" href="./fonts/arabic.css">
+<link rel="stylesheet" href="./icons/ui.css">
+<link rel="stylesheet" href="./theme.css">
+<script src="./theme.js"></script>
+<script src="./session.js"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text)}
+main{width:min(650px,100%);margin:auto;padding:16px 14px 48px}
+.toolbar,.controls,.section-head,.item-head,.item-actions{display:flex;align-items:center;gap:10px}
+.toolbar,.section-head,.item-head{justify-content:space-between}
+.toolbar a{color:var(--accent-text);text-decoration:none}
+h1{font-size:26px;margin:16px 0 12px}h2{font-size:18px;margin:0}h3{margin:0;font-size:16px}
+.card{border:1px solid var(--line);border-radius:16px;padding:13px;background:var(--panel);margin:10px 0}
+.filters{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.filters label,.target label{display:block;color:var(--muted);font-size:12px}
+input,select,textarea{color:var(--text);background:var(--field-bg);border:1px solid var(--line-strong);border-radius:10px;font:inherit;padding:8px;min-width:0}
+.filters input:not([type=checkbox]),.filters select,textarea{display:block;width:100%;margin-top:4px}
+button{cursor:pointer;font:inherit;font-size:13px;font-weight:700;padding:8px 11px;border:1px solid var(--line);border-radius:10px;color:var(--strong);background:var(--control-bg);min-height:40px}
+button:disabled{opacity:.55;cursor:default}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--accent-text);outline-offset:2px}
+.primary{background:var(--orange);border-color:var(--orange);color:#111}
+.danger{background:var(--danger-bg);color:var(--danger-fg)}
+.controls,.item-actions{flex-wrap:wrap}
+.controls{margin-top:11px}.controls label{display:flex;gap:6px;align-items:center;margin-inline-start:auto}
+.muted{color:var(--muted);font-size:13px;margin:4px 0}
+.section-head{margin:18px 1px 2px}
+.count{color:var(--muted);font-size:13px}
+.quote{color:var(--accent-text);background:var(--accent-tint);border-radius:10px;padding:8px 10px;margin:10px 0}
+.target{display:flex;align-items:flex-end;gap:8px;margin:10px 0}
+.target label{flex:1;min-width:100px}.target input{display:block;width:100%;margin-top:3px}
+#status{min-height:1.5em;margin:9px 0;color:var(--muted)}
+#status[data-error=true]{color:var(--red)}
+[hidden]{display:none!important}
+@media(max-width:375px){.filters{grid-template-columns:1fr}.controls label{margin-inline-start:0}}
+</style>
+</head>
+<body>
+<main>
+  <div class="toolbar">
+    <a href="./index.html"><svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg#chevron-right"></use></svg> العودة للتطبيق</a>
+    <button type="button" class="theme-toggle" data-theme-toggle aria-label="التبديل إلى الوضع الفاتح" title="التبديل إلى الوضع الفاتح"><svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg?v=theme#sun"></use></svg><span data-theme-label>فاتح</span></button>
+  </div>
+  <h1><svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg#clipboard"></use></svg> نواقص الشراء</h1>
+  <div id="status" role="status" aria-live="polite">جاري تحميل القائمة…</div>
+  <section id="workspace" hidden>
+    <div class="card">
+      <div class="filters">
+        <label>المخزن<select id="warehouse" data-control></select></label>
+        <label>بحث بالاسم أو الباركود<input id="search" type="search" autocomplete="off" data-control></label>
+      </div>
+      <div class="controls">
+        <button type="button" id="copy" data-control>نسخ قائمة الشراء</button>
+        <button type="button" id="refresh" data-control><svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg#refresh"></use></svg> تحديث</button>
+        <label><input type="checkbox" id="allProducts" data-control> عرض كل الأصناف</label>
+      </div>
+      <div id="copyFallback" hidden>
+        <label for="copyText">نص قائمة الشراء</label>
+        <textarea id="copyText" rows="5" readonly></textarea>
+      </div>
+    </div>
+    <section aria-labelledby="orderedHeading">
+      <div class="section-head"><h2 id="orderedHeading">بانتظار الوصول</h2><span id="orderedCount" class="count"></span></div>
+      <div id="orders"></div>
+    </section>
+    <section aria-labelledby="shortageHeading">
+      <div class="section-head"><h2 id="shortageHeading">تحتاج شراء</h2><span id="shortageCount" class="count"></span></div>
+      <div id="items"></div>
+    </section>
+  </section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+const actor=SumerSession.read()?.user?.id;
+const format=value=>Number(value).toLocaleString('ar-IQ',{maximumFractionDigits:6});
+const date=value=>new Date(value).toLocaleString('ar-IQ',{timeZone:'Asia/Baghdad'});
+let list=null,busy=false;
+
+function status(message,error=false){
+  $('status').textContent=message;
+  $('status').dataset.error=String(error);
+}
+async function request(action,params={}){
+  const url=localStorage.getItem('sumer_supabase_url'),key=localStorage.getItem('sumer_supabase_key');
+  if(!actor||!url||!key)throw Error('سجّل الدخول من التطبيق أولًا.');
+  const response=await SumerSession.fetch(url,key,'/rest/v1/rpc/purchase_list_v1',{
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({p_action:action,...params})
+  },actor);
+  const data=await response.json().catch(()=>null);
+  if(!response.ok)throw Object.assign(Error(data?.message||'تعذر تحميل قائمة الشراء.'),{code:data?.code});
+  if(!data||SumerSession.read()?.user?.id!==actor)throw Error('حدّث الصفحة بعد تسجيل الدخول.');
+  return data;
+}
+const isLow=item=>Number(item.balance)<=Number(item.minimum);
+const pendingKey=(warehouse,id)=>'sumer_purchase_order_'+actor+'_'+warehouse+'_'+id;
+const orderText=quote=>format(quote.quantity)+' '+quote.unit+
+  (quote.unit!==quote.base_unit?' ('+format(quote.base_quantity)+' '+quote.base_unit+')':'');
+function candidates(data){
+  const ordered=new Set(data.orders.map(x=>x.product_id));
+  return data.items.filter(x=>isLow(x)&&!ordered.has(x.id));
+}
+function setBusy(value){
+  busy=value;
+  document.querySelectorAll('[data-control],[data-order-action],[data-target-input],[data-target-submit]').forEach(node=>node.disabled=value);
+  $('copy').disabled=value||!list||!candidates(list).some(item=>item.quote);
+}
+async function run(fn){
+  if(busy)return;
+  setBusy(true);
+  try{await fn();}
+  catch(error){status(error.message,true);}
+  finally{setBusy(false);}
+}
+function render(){
+  if(!list)return;
+  $('copyFallback').hidden=true;
+  const manage=list.role!=='viewer';
+  const all=$('allProducts').checked;
+  const search=$('search').value.trim().toLowerCase();
+  const matches=item=>!search||(item.name+' '+(item.barcode||'')).toLowerCase().includes(search);
+  const planned=new Set(list.orders.map(x=>x.product_id));
+  const orders=list.orders.filter(matches);
+  const shortage=candidates(list).filter(matches);
+  const shown=all?list.items.filter(matches):shortage;
+  $('orderedCount').textContent=format(orders.length);
+  $('shortageCount').textContent=format(shown.length);
+  $('shortageHeading').textContent=all?'الأصناف وأهداف الشراء':'تحتاج شراء';
+  $('orders').innerHTML=orders.map(x=>
+    '<article class="card"><div class="item-head"><h3>'+esc(x.name)+'</h3><b>'+esc(orderText(x))+'</b></div>'+
+    '<p class="muted">سُجّل الطلب '+esc(date(x.ordered_at))+'</p>'+
+    (manage?'<div class="item-actions"><button type="button" data-order-action="received" data-id="'+esc(x.id)+'">تم الاستلام</button>'+
+      '<button type="button" class="danger" data-order-action="cancelled" data-id="'+esc(x.id)+'">إلغاء الطلب</button></div>':'')+'</article>'
+  ).join('')||'<p class="muted">ماكو طلبات بانتظار الوصول.</p>';
+  $('items').innerHTML=shown.map(x=>{
+    const unit=esc(x.unit),waiting=planned.has(x.id);
+    const whole=['حبة','كرتون','كيس','علبة','صندوق'].includes(x.unit);
+    const offer=waiting?'<p class="quote">تم الطلب</p>':!isLow(x)?'':x.quote?
+      '<p class="quote">الشراء المقترح <b>'+esc(orderText(x.quote))+'</b></p>':
+      '<p class="muted">حدّد الرصيد المستهدف حتى تظهر كمية الشراء.</p>';
+    return '<article class="card"><h3>'+esc(x.name)+'</h3>'+
+      '<p class="muted">الرصيد '+format(x.balance)+' '+unit+' · الحد الأدنى '+format(x.minimum)+' '+unit+
+      (x.target===null?'':' · الهدف '+format(x.target)+' '+unit)+'</p>'+offer+
+      (manage?'<form class="target" data-target-product="'+esc(x.id)+'"><label>الرصيد المستهدف ('+unit+')'+
+        '<input data-target-input name="quantity" type="number" min="0" step="'+(whole?'1':'any')+'" inputmode="'+(whole?'numeric':'decimal')+
+        '" required value="'+esc(x.target??'')+'"></label><button type="submit" data-target-submit>حفظ الهدف</button></form>':'')+
+      (manage&&isLow(x)&&x.quote&&!waiting?'<button type="button" class="primary" data-order-action="order" data-id="'+esc(x.id)+'">تم الطلب</button>':'')+
+      '</article>';
+  }).join('')||'<p class="muted">'+(all?'ماكو أصناف مطابقة.':'ماكو أصناف تحتاج شراء ضمن النتائج.')+'</p>';
+  setBusy(busy);
+}
+async function loadList(){
+  const warehouse=$('warehouse').value;
+  const data=await request('list',{p_warehouse_id:warehouse});
+  data.orders.forEach(order=>{try{localStorage.removeItem(pendingKey(warehouse,order.product_id));}catch{}});
+  list=data;
+  render();
+}
+async function saveTarget(form){
+  const item=list.items.find(x=>x.id===form.dataset.targetProduct);
+  if(!item)return;
+  await request('target',{p_warehouse_id:$('warehouse').value,p_product_id:item.id,
+    p_target:form.elements.quantity.valueAsNumber,p_unit:item.unit});
+  await loadList();
+  status('تم حفظ الرصيد المستهدف.');
+}
+async function markOrdered(id){
+  const item=list.items.find(x=>x.id===id);
+  if(!item?.quote)return;
+  const warehouse=$('warehouse').value;
+  const key=pendingKey(warehouse,id);
+  let body=JSON.parse(localStorage.getItem(key)||'null');
+  if(!body){
+    if(!confirm('تسجيل الطلب على '+item.name+' بكمية '+orderText(item.quote)+'؟'))return;
+    body={p_warehouse_id:warehouse,p_product_id:id,p_token:item.quote.token,p_order_id:crypto.randomUUID()};
+    localStorage.setItem(key,JSON.stringify(body));
+  }
+  let result;
+  try{result=await request('order',body);}
+  catch(error){
+    if(['40001','22023'].includes(error.code)){
+      localStorage.removeItem(key);
+      await loadList();
+    }
+    throw error;
+  }
+  if(localStorage.getItem(key)===JSON.stringify(body))localStorage.removeItem(key);
+  await loadList();
+  status(result.already_ordered||result.replayed?'الطلب مسجّل مسبقًا.':'تم تسجيل الطلب ضمن «بانتظار الوصول».');
+}
+async function closeOrder(action,id){
+  const message=action==='received'?'هل سجّلت دخول البضاعة في قسم الاستلام؟':'إلغاء متابعة طلب الشراء؟';
+  if(!confirm(message))return;
+  try{await request(action,{p_warehouse_id:$('warehouse').value,p_order_id:id});}
+  catch(error){if(error.code==='40001')await loadList();throw error;}
+  await loadList();
+  status(action==='received'?'تم إغلاق الطلب كمُستلم.':'تم إلغاء الطلب.');
+}
+async function copyList(){
+  if(!list)return;
+  const items=candidates(list).filter(x=>x.quote);
+  if(!items.length)return;
+  const warehouse=$('warehouse').selectedOptions[0]?.textContent||'';
+  const text=['قائمة شراء '+warehouse,...items.map(x=>x.name+' — '+orderText(x.quote))].join('\n');
+  try{
+    await navigator.clipboard.writeText(text);
+    status('تم نسخ قائمة الشراء.');
+  }catch{
+    $('copyFallback').hidden=false;
+    $('copyText').value=text;
+    $('copyText').focus();
+    $('copyText').select();
+    status('قائمة الشراء جاهزة للنسخ.');
+  }
+}
+$('copy').addEventListener('click',copyList);
+$('refresh').addEventListener('click',()=>run(async()=>{await loadList();status('تم تحديث القائمة.');}));
+$('warehouse').addEventListener('change',()=>run(async()=>{
+  list=null;
+  $('items').textContent='';
+  $('orders').textContent='';
+  $('shortageCount').textContent='';
+  $('orderedCount').textContent='';
+  await loadList();
+  status('');
+}));
+$('search').addEventListener('input',render);
+$('allProducts').addEventListener('change',render);
+$('items').addEventListener('submit',event=>{
+  if(!event.target.matches('[data-target-product]'))return;
+  event.preventDefault();
+  run(()=>saveTarget(event.target));
+});
+$('workspace').addEventListener('click',event=>{
+  const button=event.target.closest('[data-order-action]');
+  if(!button||busy)return;
+  const action=button.dataset.orderAction,id=button.dataset.id;
+  run(()=>action==='order'?markOrdered(id):closeOrder(action,id));
+});
+run(async()=>{
+  const info=await request('warehouses');
+  if(!info.warehouses.length){status('ماكو مخازن متاحة.');return;}
+  $('warehouse').innerHTML=info.warehouses.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.name)+'</option>').join('');
+  $('warehouse').value=(info.warehouses.find(x=>/sumer|رئيس|main/i.test(x.name))||info.warehouses[0]).id;
+  $('workspace').hidden=false;
+  await loadList();
+  status('');
+});
+</script>
+</body>
+</html>

@@ -1,10 +1,11 @@
-const CACHE = 'sumer-rest-pwa-v9';
+const CACHE = 'sumer-rest-pwa-v10';
 
 const SHELL = [
   './',
   './index.html',
   './inventory-count.html',
   './operations-test.html',
+  './purchase-list.html',
   './fonts/arabic.css',
   './icons/ui.svg',
   './icons/ui.svg?v=theme',
@@ -59,7 +60,7 @@ self.addEventListener('fetch', event => {
   const page = url.pathname.split('/').pop();
   const appPage =
     url.origin === self.location.origin &&
-    (['index.html','inventory-count.html','operations-test.html'].includes(page) ||
+    (['index.html','inventory-count.html','operations-test.html','purchase-list.html'].includes(page) ||
       url.pathname.endsWith('/STORSUMERVIP/') || page === 'STORSUMERVIP');
 
   if (appPage) {
