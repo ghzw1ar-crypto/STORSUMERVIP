@@ -17,8 +17,8 @@ main{max-width:620px;margin:auto;padding:16px 14px 90px}.top{display:flex;align-
 .filters{display:grid;grid-template-columns:1fr 1fr;gap:8px}.filters input,.filters select,.filters input[type=date]{width:100%;background:var(--field-bg);color:var(--strong);border:1px solid var(--line);border-radius:12px;padding:11px}
 .filter-full{grid-column:1/-1}
 button{width:100%;border:0;border-radius:12px;padding:12px;background:var(--orange);color:#111;font-weight:900;margin-top:9px}.secondary{background:var(--control-bg);color:var(--strong);border:1px solid var(--line)}
-.summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}.stat{text-align:center;background:var(--field-bg);border:1px solid var(--line);border-radius:13px;padding:10px}.stat b{display:block;font-size:20px}.stat small{color:var(--muted)}
-.item{border:1px solid var(--line);border-radius:15px;padding:12px;margin:8px 0;background:var(--raised-bg)}.head{display:flex;justify-content:space-between;gap:8px}.name{font-weight:900}.type{font-weight:900}.issue{color:var(--red)}.receipt{color:var(--green)}.adjustment{color:var(--yellow)}
+.summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(85px,1fr));gap:8px}.stat{text-align:center;background:var(--field-bg);border:1px solid var(--line);border-radius:13px;padding:10px}.stat b{display:block;font-size:20px}.stat small{color:var(--muted)}
+.item{border:1px solid var(--line);border-radius:15px;padding:12px;margin:8px 0;background:var(--raised-bg)}.head{display:flex;justify-content:space-between;gap:8px}.name{font-weight:900}.type{font-weight:900}.issue{color:var(--red)}.receipt{color:var(--green)}.return{color:var(--blue)}.adjustment{color:var(--yellow)}
 .meta{color:var(--muted);font-size:11px;line-height:1.8;margin-top:7px}.empty{text-align:center;color:var(--muted);padding:28px}
 .badge{display:inline-block;font-size:10px;padding:4px 7px;border-radius:8px;background:var(--warning-tint);color:var(--yellow);margin-right:5px}
 .clear{background:var(--danger-bg);color:var(--danger-fg)}.hint{font-size:11px;color:var(--muted);margin-top:7px}
@@ -38,6 +38,7 @@ dialog::backdrop{background:#000a}dialog label{display:grid;gap:6px;margin:12px 
 <option value="">كل الحركات</option>
 <option value="issue">صرف</option>
 <option value="receipt">استلام</option>
+<option value="return">مرتجع صرف</option>
 <option value="adjustment">تسوية جرد</option>
 </select>
 <input id="from" type="date" aria-label="من تاريخ" onchange="load()">
@@ -57,6 +58,19 @@ dialog::backdrop{background:#000a}dialog label{display:grid;gap:6px;margin:12px 
  <h2 id="issueBatchTitle">سند الصرف</h2>
  <div id="issueBatchContent" aria-live="polite"></div>
  <form method="dialog"><button type="submit" class="secondary">إغلاق</button></form>
+</dialog>
+<dialog id="returnDialog" aria-labelledby="returnTitle">
+ <h2 id="returnTitle">إرجاع للمخزن</h2>
+ <p id="returnItem"></p>
+ <p id="returnLimit" class="hint"></p>
+ <form id="returnForm" hidden>
+  <label>الكمية المرتجعة <input id="returnQuantity" type="number" min="0" step="any" inputmode="decimal" required></label>
+  <label>سبب الإرجاع <input id="returnReason" maxlength="500" required></label>
+  <p id="returnValue" class="hint"></p>
+  <button id="confirmReturn" type="submit">تأكيد الإرجاع</button>
+ </form>
+ <p id="returnStatus" role="status" aria-live="polite"></p>
+ <button id="closeReturn" type="button" class="secondary">إغلاق</button>
 </dialog>
 <dialog id="editDialog" aria-labelledby="editTitle">
  <h2 id="editTitle">تعديل الكمية</h2>
@@ -86,6 +100,7 @@ function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&l
 
 function operationLabel(t){
  if(t==='adjustment') return 'تسوية جرد';
+ if(t==='return') return 'مرتجع صرف';
  return t==='issue'?'صرف':'استلام';
 }
 async function request(path,opts={}){
@@ -142,7 +157,7 @@ async function load(append=false){
   if(!append){
    if(!result.counts)throw new Error('تعذر قراءة عدد النتائج.');
    total=result.counts.total;
-   $('summary').innerHTML=[['كل النتائج',total],['صرف',result.counts.issue],['استلام',result.counts.receipt],['تسويات',result.counts.adjustment]]
+   $('summary').innerHTML=[['كل النتائج',total],['صرف',result.counts.issue],['استلام',result.counts.receipt],['مرتجعات',result.counts.return??0],['تسويات',result.counts.adjustment]]
     .map(([label,count])=>'<div class="stat"><b>'+esc(count)+'</b><small>'+label+'</small></div>').join('');
   }
   rows.push(...result.rows);
@@ -173,10 +188,11 @@ function clearFilters(){
 function render(records,append){
  const html=records.map(x=>{
   const type=x.kind,sign=x.table==='stock_issues'?'−':'+';
-  const icon=type==='adjustment'?'scale':type==='issue'?'outbound':'inbound';
+  const icon=type==='adjustment'?'scale':type==='issue'?'outbound':type==='return'?'refresh':'inbound';
   const batchMatch=type==='issue'&&String(x.note||'').match(/(?:^|\n)سند صرف #([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?=\n|$)/i);
   const note=batchMatch?String(x.note).replace(batchMatch[0],'').trim():x.note;
   const batchButton=batchMatch?'<button type="button" class="secondary" data-issue-batch="'+esc(batchMatch[1])+'" data-issue-id="'+esc(x.id)+'">عرض سند الصرف '+esc(batchMatch[1].slice(0,8).toUpperCase())+'</button>':'';
+  const returnButton=type==='issue'&&!batchMatch?returnAction(x.id):'';
   const editButton=role==='admin'?'<button class="secondary edit-quantity" data-table="'+esc(x.table)+'" data-id="'+esc(x.id)+'">تعديل الكمية وسجل التصحيحات</button>':'';
   return '<article class="item"><div class="head"><b>'+esc(x.product?.name||'صنف غير معروف')+'</b><span class="type '+type+'">'+'<svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg#'+icon+'"></use></svg> '+operationLabel(type)+'</span></div>'+
    '<div class="meta">الكمية: <b>'+sign+esc(x.quantity)+'</b> '+esc(x.product?.unit||'')+
@@ -184,7 +200,8 @@ function render(records,append){
    '<br>المستلم: '+esc(x.received_by_name||'—')+' · القسم: '+esc(x.department_name||'—')+
    '<br>السبب: '+esc(x.reason||'—')+' · ملاحظة: '+esc(note||'—')+
    (x.package_receipt?'<br>إدخال الاستلام الأصلي: '+esc(x.package_receipt.quantity)+' '+esc(x.package_receipt.type)+' · سعر العبوة '+esc(x.package_receipt.price)+' د.ع':'')+
-   '<br>الوقت: '+esc(iraqTime(x.created_at))+'</div>'+batchButton+editButton+'</article>';
+   (x.original_issue_id?'<br>مرجع الصرف: <bdi>'+esc(x.original_issue_id.slice(0,8).toUpperCase())+'</bdi>':'')+
+   '<br>الوقت: '+esc(iraqTime(x.created_at))+'</div>'+batchButton+returnButton+editButton+'</article>';
  }).join('');
  if(append)$('list').insertAdjacentHTML('beforeend',html);
  else $('list').innerHTML=html||'<p class="empty">لا توجد عمليات مطابقة.</p>';
@@ -205,7 +222,8 @@ async function openEdit(table,id){
   const key='sumer_movement_edit_'+actor+'_'+table+'_'+id;
   const pending=JSON.parse(localStorage.getItem(key)||'null');
   edit={table,id,data,key};
-  $('editTitle').textContent=(table==='stock_issues'?'تصحيح صرف: ':'تصحيح استلام: ')+(data.product?.name||'الصنف');
+  const title=table==='stock_issues'?'تصحيح صرف':data.record.request_payload?.kind==='issue_return'?'تصحيح مرتجع':'تصحيح استلام';
+  $('editTitle').textContent=title+' — '+(data.product?.name||'الصنف');
   $('editStock').textContent='الكمية المسجلة: '+data.record.quantity+' '+(data.record.unit_snapshot||data.product?.unit||'')+' · الرصيد الحالي: '+(data.stock??'—')+' '+(data.product?.unit||'');
   $('editQuantity').value=pending?.p_quantity??data.record.quantity;
   $('editReason').value=pending?.p_reason??'';
@@ -252,7 +270,7 @@ async function openIssueBatch(batchId,issueId){
   const format=n=>Number(n).toLocaleString('ar-IQ');
   const total=result.lines.reduce((sum,line)=>sum+Number(line.quantity)*Number(line.unit_price),0);
   const lines=result.lines.map(line=>'<li><b>'+esc(line.product_name)+'</b> · '+esc(format(line.quantity))+' '+esc(line.unit)+
-   ' · '+esc(format(Number(line.quantity)*Number(line.unit_price)))+' د.ع</li>').join('');
+   ' · '+esc(format(Number(line.quantity)*Number(line.unit_price)))+' د.ع'+returnAction(line.id)+'</li>').join('');
   content.innerHTML='<p><b>'+esc(result.batch_id.slice(0,8).toUpperCase())+'</b> · '+esc(iraqTime(result.created_at))+'</p>'+
    '<p>'+esc(result.recipient_name)+' · '+esc(result.department)+'</p>'+
    (result.note?'<p>'+esc(result.note)+'</p>':'')+'<ul>'+lines+'</ul>'+
@@ -261,6 +279,118 @@ async function openIssueBatch(batchId,issueId){
   if(sequence===issueBatchRead&&dialog.open)content.textContent=error.message;
  }
 }
+function returnAction(id){
+ if(!['admin','warehouse'].includes(role))return '';
+ return '<button type="button" class="secondary edit-quantity" data-return-from="'+esc(id)+'">إرجاع للمخزن</button>';
+}
+let returnSelection=null,returnBusy=false;
+const returnKey=id=>'sumer_issue_return_'+pageUserId+'_'+id;
+const returnCall=body=>request('rpc/issue_return_v1',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+const returnFormat=n=>Number(n).toLocaleString('ar-IQ',{maximumFractionDigits:6});
+function updateReturnValue(){
+ const quantity=$('returnQuantity').valueAsNumber;
+ const price=returnSelection?.details?.unit_price;
+ $('returnValue').textContent=price!=null&&quantity>0?'قيمة الإرجاع '+returnFormat(quantity*Number(price))+' د.ع':'';
+}
+function renderReturnForm(selection){
+ const {details,pending}=selection;
+ const form=$('returnForm');
+ if(details){
+  $('returnItem').textContent=[details.name,details.department,details.recipient].filter(Boolean).join(' · ');
+  $('returnLimit').textContent='المصروف '+returnFormat(details.issued)+' '+details.unit+
+   ' · المرتجع '+returnFormat(details.returned)+' '+details.unit+
+   ' · المتاح للإرجاع '+returnFormat(details.returnable)+' '+details.unit;
+ }
+ form.hidden=!pending&&(!details?.active||!(Number(details.returnable)>0)||details.unit_price==null);
+ $('returnQuantity').disabled=!!pending;
+ $('returnReason').disabled=!!pending;
+ $('confirmReturn').textContent=pending?'استكمال الإرجاع السابق':'تأكيد الإرجاع';
+ if(pending){
+  $('returnQuantity').value=pending.p_quantity;
+  $('returnReason').value=pending.p_reason;
+  $('returnStatus').textContent='توجد عملية إرجاع لم يتأكد حفظها. استكملها للتحقق من النتيجة.';
+ }else if(!details?.active){
+  $('returnStatus').textContent='الصنف معطّل أو غير متاح للإرجاع.';
+ }else if(details.unit_price==null){
+  $('returnStatus').textContent='سعر الصرف الأصلي غير مسجّل.';
+ }else if(!(Number(details.returnable)>0)){
+  $('returnStatus').textContent='تم إرجاع كامل الكمية المصروفة.';
+ }else{
+  $('returnStatus').textContent='';
+ }
+ updateReturnValue();
+}
+async function openReturn(id){
+ if(returnBusy||!pageUserId||!['admin','warehouse'].includes(role))return;
+ const selection={id,details:null,pending:null},dialog=$('returnDialog');
+ returnSelection=selection;
+ $('returnForm').reset();
+ $('returnForm').hidden=true;
+ $('returnItem').textContent='';
+ $('returnLimit').textContent='';
+ $('returnValue').textContent='';
+ $('returnStatus').textContent='جاري قراءة حركة الصرف…';
+ if(!dialog.open)dialog.showModal();
+ try{
+  selection.pending=JSON.parse(localStorage.getItem(returnKey(id))||'null');
+  selection.details=await returnCall({p_action:'get',p_issue_id:id});
+  if(returnSelection===selection&&dialog.open)renderReturnForm(selection);
+ }catch(error){
+  if(returnSelection!==selection||!dialog.open)return;
+  if(selection.pending)renderReturnForm(selection);
+  else $('returnStatus').textContent=error.message;
+ }
+}
+async function saveReturn(event){
+ event.preventDefault();
+ const selection=returnSelection;
+ if(returnBusy||!selection)return;
+ const key=returnKey(selection.id);
+ const button=$('confirmReturn'),close=$('closeReturn');
+ const status=$('returnStatus');
+ const quantity=$('returnQuantity').valueAsNumber, reason=$('returnReason').value.trim();
+ let body=selection.pending;
+ if(!body&&(!selection.details||!(quantity>0)||quantity>Number(selection.details.returnable)||!reason)){
+  status.textContent='أدخل كمية ضمن المتاح وسبب الإرجاع.';
+  return;
+ }
+ returnBusy=true;
+ button.disabled=close.disabled=true;
+ try{
+  if(!body){
+   body={p_action:'save',p_issue_id:selection.id,p_request_id:crypto.randomUUID(),p_quantity:quantity,p_reason:reason};
+   localStorage.setItem(key,JSON.stringify(body));
+   selection.pending=body;
+  }
+  const result=await returnCall(body);
+  if(!result?.success)throw Error('لم يصل تأكيد الإرجاع.');
+  localStorage.removeItem(key);
+  $('returnDialog').close();
+  $('issueBatchDialog').close();
+  await load();
+  $('status').textContent=result.replayed?'تم تأكيد الإرجاع السابق.':'تم إرجاع الكمية إلى المخزن.';
+ }catch(error){
+  if(['22023','23502','23503','23514'].includes(error.code)){
+   localStorage.removeItem(key);
+   selection.pending=null;
+   try{selection.details=await returnCall({p_action:'get',p_issue_id:selection.id});}catch{}
+  }
+  renderReturnForm(selection);
+  status.textContent=error.message+(selection.pending?' · استكمل نفس العملية للتحقق من الإرجاع.':'');
+ }finally{
+  returnBusy=false;
+  button.disabled=close.disabled=false;
+ }
+}
+document.addEventListener('click',event=>{
+ const button=event.target.closest('[data-return-from]');
+ if(button)openReturn(button.dataset.returnFrom);
+});
+$('returnForm').addEventListener('submit',saveReturn);
+$('returnQuantity').addEventListener('input',updateReturnValue);
+$('closeReturn').addEventListener('click',()=>$('returnDialog').close());
+$('returnDialog').addEventListener('cancel',event=>{if(returnBusy)event.preventDefault();});
+
 $('list').addEventListener('click',e=>{
  const batch=e.target.closest('button[data-issue-batch]');
  if(batch){openIssueBatch(batch.dataset.issueBatch,batch.dataset.issueId);return;}

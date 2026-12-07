@@ -10,6 +10,18 @@ vm.runInContext(s.slice(s.indexOf('function issueUsesWholeUnits('),s.indexOf('fu
  const rows=c.summarizeDepartments([{recipient_id:'x',received_by_name:'علي',created_at:'2026-12-01',department_name:'المطبخ',quantity:1,unit_price_snapshot:10},{recipient_id:'x',received_by_name:'الشيف علي',created_at:'2026-12-02',department_name:'المطبخ',quantity:2,unit_price_snapshot:10}]);
  assert.equal(rows.rows[0].recipients.length,1);assert.equal(rows.rows[0].recipients[0].name,'الشيف علي');assert.equal(rows.rows[0].recipients[0].value,30);
  console.log('PASS: select active recipient and group renamed identity under one report total');
+ const product={name:'دجاج',unit:'كيلو'};
+ const issue={product,product_id:'chicken',quantity:5,unit_price_snapshot:1250,unit_snapshot:'كيلو',department_name:'المشويات',recipient_id:'chef',received_by_name:'علي'};
+ const returned={product,product_id:'chicken',quantity:1,unit_price_snapshot:1250,unit_snapshot:'كيلو',
+  request_payload:{kind:'issue_return',department_name:'المشويات',recipient_id:'chef',received_by_name:'علي'}};
+ const balance=c.summarizeDepartments([issue],[returned]);
+ assert.equal(balance.assignedTotal,6250);
+ assert.equal(balance.assignedReturns,1250);
+ assert.equal(balance.rows[0].netValue,5000);
+ const item=balance.rows[0].recipients[0].products[0];
+ assert.equal(item.quantity-item.returnedQuantity,4);
+ assert.equal(c.summarizeDepartments([],[returned]).rows[0].netValue,-1250);
+ console.log('PASS: department gross issue, linked return, and net value across reporting dates');
  get('qty').value='2.5';c.manualQtyChange();
  assert.equal(get('qty').value,'2.5');
  assert.equal(c.qty,2.5);
