@@ -38,9 +38,10 @@ body{min-height:100vh}
 .stock-value-sub{font-size:11px;color:var(--muted);margin-top:4px}
 .stock-value-icon{width:42px;height:42px;border-radius:13px;display:flex;align-items:center;justify-content:center;background:rgba(246,160,67,.12);font-size:21px}
 .stock-value-main{font-size:29px;font-weight:900;color:var(--orange);margin-top:10px;direction:rtl}
-.stock-value-meta{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
-.stock-value-meta span{background:#111417;border:1px solid var(--line);border-radius:12px;padding:9px 10px;font-size:11px;color:#bfc3ca}
-.stock-value-meta b{color:#fff;font-size:13px}
+.stock-value-meta{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0 0}
+.stock-value-meta>div{background:#111417;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.stock-value-meta dt{font-size:12px;color:#bfc3ca}
+.stock-value-meta dd{margin:4px 0 0;color:#fff;font-size:15px;font-weight:800;overflow-wrap:anywhere}
 @media(max-width:430px){.stock-value-main{font-size:26px}.stock-value-meta{grid-template-columns:1fr}}
 
 .statbox{background:linear-gradient(180deg,#1b1d21,#16181c);border:1px solid var(--line);border-radius:18px;padding:13px 10px;text-align:center}
@@ -231,10 +232,10 @@ body{min-height:100vh}
       <div class="stock-value-icon">💰</div>
     </div>
     <div class="stock-value-main" id="currentStockValue">0 د.ع</div>
-    <div class="stock-value-meta">
-      <span>📦 الكميات حسب الوحدة: <b id="currentStockQty">0</b></span>
-      <span>🧾 الأصناف المحتسبة: <b id="currentStockItems">0</b></span>
-    </div>
+    <dl class="stock-value-meta">
+      <div><dt>قيمة الأصناف الفعّالة</dt><dd id="activeStockValue">—</dd></div>
+      <div><dt>قيمة رصيد الأصناف المعطّلة</dt><dd id="inactiveStockValue">—</dd></div>
+    </dl>
   </div>
 
   <div class="actions">
@@ -829,28 +830,17 @@ function moveDate(x){return new Date(x.created_at)}
 function isToday(d){const n=new Date();return d.toDateString()===n.toDateString()}
 
 function renderCurrentStockValue(){
-  const valueEl=$('currentStockValue');
-  const qtyEl=$('currentStockQty');
-  const itemsEl=$('currentStockItems');
-  if(!valueEl||!qtyEl||!itemsEl)return;
-
-  let totalValue=0,countedItems=0;
-  const units=new Map();
-  products.forEach(p=>{
-    const s=warehouseStock(p.id);
-    const q=Number(s?.quantity||0);
-    const price=Number(p?.unit_price||0);
-    if(q!==0){
-      countedItems++;
-      const unit=p.unit||'وحدة';
-      units.set(unit,(units.get(unit)||0)+q);
-      totalValue+=q*price;
-    }
-  });
-
-  valueEl.textContent=money(totalValue);
-  qtyEl.textContent=reportUnitText(units);
-  itemsEl.textContent=num(countedItems);
+  let activeValue=0,inactiveValue=0;
+  for(const product of products){
+    const balance=warehouseStock(product.id);
+    if(!balance)continue;
+    const value=Number(balance.quantity)*Number(product.unit_price||0);
+    if(product.active)activeValue+=value;
+    else inactiveValue+=value;
+  }
+  $('currentStockValue').textContent=money(activeValue+inactiveValue);
+  $('activeStockValue').textContent=money(activeValue);
+  $('inactiveStockValue').textContent=money(inactiveValue);
 }
 
 async function loadAll(){
