@@ -6,7 +6,7 @@ const source = fs.readFileSync(join(__dirname, '..', 'index.html'), 'utf8');
 const fields = new Map();
 function $(id) {
   if (!fields.has(id)) fields.set(id, {
-    value: '', textContent: '', classList: { toggle() {}, add() {}, remove() {} },
+    value: '', textContent: '', dataset: {}, classList: { toggle() {}, add() {}, remove() {} },
     querySelector: () => ({ textContent: '' })
   });
   return fields.get(id);
@@ -40,6 +40,21 @@ vm.runInContext(
   portion('let receiptMatchedBarcode=', 'function printReceivedBarcode(') +
   portion('function packageBalance(', 'function productCard('), ctx);
 (async () => {
+  const previous = { base_unit: 'حبة', base_price: 2400, package_type: 'كرتون', package_size: 10, package_price: 24000 };
+  let compared = ctx.compareReceiptPrices(previous, 'حبة', '27000', { type: 'كرتون', size: 10 });
+  assert.equal(compared.oldPrice, 24000);
+  assert.equal(compared.delta, 3000);
+  assert.equal(compared.percent, 12.5);
+  compared = ctx.compareReceiptPrices(previous, 'حبة', '28800', { type: 'كرتون', size: 12 });
+  assert.equal(compared.oldPrice, 2400);
+  assert.equal(compared.delta, 0);
+  assert.equal(compared.usesBaseUnit, true);
+  compared = ctx.compareReceiptPrices(previous, 'حبة', '28800', { type: 'كرتون', size: 24 });
+  assert.equal(compared.percent, -50);
+  assert.equal(ctx.compareReceiptPrices(previous, 'حبة', '', null).delta, null);
+  assert.equal(ctx.compareReceiptPrices(previous, 'كيلو', '27000', null), null);
+  assert.equal(ctx.compareReceiptPrices({ base_unit: 'كيلو', base_price: 0 }, 'كيلو', '1000', null).percent, null);
+  console.log('PASS: purchase price change, normalized price with different carton sizes, and zero baseline');
   for (const [key, value] of Object.entries({
     receiveUnit: 'حبة', receiveMode: 'package', receiveSize: '10',
     receiveQty: '3', receivePrice: '15000', receiveName: 'ماء', receiveBarcode: '2001111111111', receiveMin: '1'

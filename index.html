@@ -92,6 +92,11 @@ body{min-height:100vh}
 .connection{border:1px solid var(--line-strong)!important}.connection h3{margin:0 0 5px}.connection p{font-size:11px;color:var(--muted)}
 .tabs{display:flex;gap:7px;overflow:auto;margin-bottom:12px}.tab{white-space:nowrap;background:var(--raised-bg);border:1px solid var(--line);color:var(--muted);border-radius:999px;padding:9px 14px;font-size:12px}.tab.active{background:var(--orange);color:#111;border-color:var(--orange);font-weight:900}
 .report-card{background:linear-gradient(145deg,var(--warm-start),var(--panel));border:1px solid var(--warm-border);border-radius:22px;padding:18px;margin-bottom:10px}
+.receipt-price-check{margin:9px 0 13px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--panel2);font-size:13px}
+.receipt-price-check[data-state="up"]{background:var(--warning-bg);border-color:var(--warning-border)}
+.receipt-price-check[data-state="up"] .price-change{color:var(--yellow)}
+.receipt-price-check[data-state="down"] .price-change{color:var(--green)}
+.receipt-price-check .price-change{display:block;margin-top:4px;font-weight:800}
 .report-insights{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin:10px 0}
 .report-insight{background:var(--panel);border:1px solid var(--line);border-radius:15px;padding:12px}
 .report-insight small{display:block;color:var(--muted);font-size:11px;margin-bottom:5px}
@@ -405,6 +410,11 @@ body{min-height:100vh}
     <div class="field"><label id="receiveQtyLabel" for="receiveQty">الكمية الواردة *</label><input id="receiveQty" type="number" min="0" step="any" inputmode="decimal" oninput="updateReceiptPackaging()"></div>
     <div class="field"><label id="receivePriceLabel" for="receivePrice">سعر الوحدة بالدينار العراقي *</label><input id="receivePrice" type="number" min="0" step="any" inputmode="decimal" oninput="updateReceiptPackaging()"></div>
     <p id="receivePackagePreview" class="muted hidden" aria-live="polite"></p>
+    <div id="receiptPriceCheck" class="receipt-price-check hidden" role="status" aria-live="polite">
+      <div id="previousReceiptPrice"></div>
+      <div id="receiptPriceBasis" class="muted"></div>
+      <strong id="receiptPriceChange" class="price-change"></strong>
+    </div>
     <div class="field"><label id="receiveMinLabel" for="receiveMin">الحد الأدنى للمخزون</label><input id="receiveMin" type="number" min="0" step="0.01" value="0"></div>
     <div class="field"><label>ملاحظات</label><textarea id="receiveNote" rows="2"></textarea></div>
     <button class="primary" onclick="saveReceipt()">حفظ ودخول للمخزن</button>
@@ -1765,10 +1775,11 @@ function generateReceiveBarcode(){
   clearReceiptMatch();
   const code=generateEAN13();$('receiveBarcode').value=code;renderBarcodeInto('receiveBarcodePreview',code);toast('تم توليد باركود جديد');
 }
-let receiptMatchedBarcode=null,receiptProduct=null,receiptLookupSequence=0;
+let receiptMatchedBarcode=null,receiptProduct=null,receiptLastPurchase=null,receiptLookupSequence=0;
 function clearReceiptMatch(){
   receiptMatchedBarcode=null;
   receiptProduct=null;
+  receiptLastPurchase=null;
   receiptLookupSequence++;
   $('receiveMode').value='base';
   $('receiveSize').value='';
@@ -1803,22 +1814,76 @@ function updateReceiptPackaging(useDefaultPrice=false){
   preview.classList.toggle('hidden',!(packaged&&size>0));
   const convertedQty=quantity>0?'يضاف '+num(quantity*size)+' '+unit+' إلى الرصيد. ':'';
   preview.textContent=packaged&&size>0?convertedQty+(price.value!==''?'سعر '+unit+' '+money(Number(price.value)/size)+'.':''):'';
-  return packaged?{type,size}:null;
+  const pack=packaged&&type?{type,size}:null;
+  renderReceiptPriceCheck(unit,price.value,pack);
+  return pack;
+}
+function compareReceiptPrices(previous,baseUnit,enteredPrice,pack){
+  if(!previous||previous.base_unit!==baseUnit)return null;
+  const samePackage=Boolean(pack&&pack.type===previous.package_type&&
+    pack.size===Number(previous.package_size)&&previous.package_price!=null);
+  const oldPrice=Number(samePackage?previous.package_price:previous.base_price);
+  const divisor=pack&&!samePackage?Number(pack.size):1;
+  const price=enteredPrice===''||divisor<=0?null:Number(enteredPrice)/divisor;
+  if(!Number.isFinite(oldPrice))return null;
+  const delta=price!=null&&Number.isFinite(price)?price-oldPrice:null;
+  return {oldPrice,delta,percent:delta!=null&&oldPrice>0?delta/oldPrice*100:null,
+    unit:samePackage?pack.type:baseUnit,usesBaseUnit:!!pack&&!samePackage};
+}
+function renderReceiptPriceCheck(unit,price,pack){
+  const panel=$('receiptPriceCheck');
+  const old=$('previousReceiptPrice'),basis=$('receiptPriceBasis'),change=$('receiptPriceChange');
+  old.textContent='';basis.textContent='';change.textContent='';
+  panel.dataset.state='';
+  panel.classList.toggle('hidden',!receiptProduct||!receiptLastPurchase);
+  if(!receiptProduct||!receiptLastPurchase)return;
+  if(receiptLastPurchase.loading){old.textContent='جاري تحميل آخر سعر شراء…';return;}
+  if(receiptLastPurchase.unavailable){old.textContent='تعذر تحميل آخر سعر شراء.';return;}
+  const previous=receiptLastPurchase.price;
+  if(!previous){old.textContent='ماكو سعر شراء سابق لهذا الصنف.';return;}
+  const date=previous.created_at?new Date(previous.created_at).toLocaleDateString('ar-IQ',{timeZone:'Asia/Baghdad'}):'';
+  const comparison=compareReceiptPrices(previous,unit,price,pack);
+  if(!comparison){
+    old.textContent='آخر سعر شراء '+money(previous.base_price)+' · '+previous.base_unit;
+    basis.textContent=[date,'وحدة آخر استلام مختلفة عن الوحدة الحالية.'].filter(Boolean).join(' · ');
+    return;
+  }
+  old.textContent='آخر سعر شراء '+money(comparison.oldPrice)+' · '+comparison.unit;
+  const basisLabel=comparison.usesBaseUnit?'المقارنة بسعر '+(unit==='حبة'?'القطعة':unit==='كيلو'?'الكيلو':unit)+'.':'';
+  basis.textContent=[date,basisLabel].filter(Boolean).join(' · ');
+  if(comparison.delta===null)return;
+  if(Math.abs(comparison.delta)<0.0005){
+    change.textContent='السعر مطابق لآخر شراء.';
+    return;
+  }
+  panel.dataset.state=comparison.delta>0?'up':'down';
+  const percent=comparison.percent===null?'':' ('+Math.abs(comparison.percent).toLocaleString('ar-IQ',{maximumFractionDigits:2})+'٪)';
+  change.textContent=(comparison.delta>0?'السعر أعلى بـ ':'السعر أقل بـ ')+money(Math.abs(comparison.delta))+percent;
 }
 async function lookupReceiptBarcode(){
   const code=$('receiveBarcode').value.trim().replace(/\D/g,'');
   if(!code||receiptMatchedBarcode===code)return;
   const sequence=++receiptLookupSequence;
+  const actor=currentUser?.id;
+  const current=()=>sequence===receiptLookupSequence&&actor===currentUser?.id&&
+    $('receiveBarcode').value.trim().replace(/\D/g,'')===code;
   const rows=await api('products?select=id,name,barcode,unit,category,min_stock,unit_price,active,package_type,package_size&barcode=eq.'+encodeURIComponent(code)+'&limit=1');
-  if(sequence!==receiptLookupSequence||$('receiveBarcode').value.trim().replace(/\D/g,'')!==code)return;
+  if(!current())return;
   if(rows.length){
     const p=rows[0];if(p.active===false)throw Error('الصنف معطل. فعّله من إدارة الأصناف قبل الاستلام.');
-    receiptProduct=p;receiptMatchedBarcode=code;
+    receiptProduct=p;receiptMatchedBarcode=code;receiptLastPurchase={loading:true};
     $('receiveName').value=p.name;$('receiveUnit').value=p.unit;$('receiveCategory').value=p.category||'';
     $('receiveMin').value=p.min_stock;
     $('receiveMode').value=p.package_type?'package':'base';
     updateReceiptPackaging(true);
     $('receiveStatus').textContent='صنف موجود: '+p.name+' — ستُضاف الكمية إلى رصيده الحالي.';
+    try{
+      const price=await api('rpc/last_purchase_price_v1',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({p_product_id:p.id})});
+      if(current())receiptLastPurchase={price};
+    }catch(error){
+      if(current())receiptLastPurchase={unavailable:true};
+    }
+    if(current())updateReceiptPackaging();
   }
 }
 
@@ -1835,6 +1900,8 @@ function restorePendingReceipt(){
     Object.entries(fields).forEach(([id,v])=>$(id).value=v??'');
     receiptProduct=null;
     receiptMatchedBarcode=null;
+    receiptLastPurchase=null;
+    receiptLookupSequence++;
     $('receiveMode').value=p.p_package_type?'package':'base';
     $('receiveSize').value=p.p_package_size??'';
     updateReceiptPackaging();
@@ -1846,18 +1913,23 @@ async function saveReceipt(){
   if(receiptSaving)return;
   if(!roleAllowed('receive')){toast('ليس لديك صلاحية الاستلام');return;}
   let hasPending;
+  const barcodeAtLookup=$('receiveBarcode').value;
   try{
     hasPending=!!localStorage.getItem(pendingReceiptKey());
     if(!hasPending)await lookupReceiptBarcode();
   }catch(e){$('receiveStatus').textContent=e.message;return;}
   if(receiptSaving)return;
+  if(barcodeAtLookup!==$('receiveBarcode').value){
+    $('receiveStatus').textContent='تغيّر الباركود. راجع الصنف وأكّد الحفظ مرة ثانية.';return;
+  }
   const pack=updateReceiptPackaging();
   const name=$('receiveName').value.trim();
   let barcode=$('receiveBarcode').value.trim().replace(/\D/g,'');
   const unit=$('receiveUnit').value,category=$('receiveCategory').value.trim()||null;
-  const quantity=Number($('receiveQty').value),price=Number($('receivePrice').value);
+  const priceInput=$('receivePrice').value;
+  const quantity=Number($('receiveQty').value),price=Number(priceInput);
   const minStock=Number($('receiveMin').value||0),note=$('receiveNote').value.trim()||null;
-  if(!name||![quantity,price,minStock].every(Number.isFinite)||quantity<=0||price<0||minStock<0){
+  if(!name||String(priceInput).trim()===''||![quantity,price,minStock].every(Number.isFinite)||quantity<=0||price<0||minStock<0){
     $('receiveStatus').textContent='أكمل الاسم وأدخل كمية موجبة وسعرًا وحد تنبيه غير سالبين.';return;
   }
   if(!hasPending&&(pack||(receiptProduct?.package_type&&issueUsesWholeUnits({unit})))&&!Number.isInteger(quantity)){
@@ -1894,6 +1966,14 @@ async function saveReceipt(){
     if(!result?.success)throw new Error('لم يصل تأكيد الحفظ. أعد المحاولة بنفس العملية.');
     saved=true;
     localStorage.removeItem(pendingReceiptKey());
+    receiptMatchedBarcode=null;
+    if(receiptProduct){
+      const basePrice=result.base_price??(pack?price/pack.size:price);
+      receiptProduct.unit_price=basePrice;
+      receiptLastPurchase={price:{base_unit:unit,base_price:basePrice,package_type:pack?.type,
+        package_size:pack?.size,package_price:pack?price:null,created_at:result.created_at}};
+      renderReceiptPriceCheck(unit,$('receivePrice').value,pack);
+    }
     $('receiveSuccess').classList.remove('hidden');
     document.querySelector('#receive>.card').classList.add('hidden');
     $('receivedSummary').textContent=(result.product_name||name)+' — '+barcode;
