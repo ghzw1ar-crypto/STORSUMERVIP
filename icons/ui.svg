@@ -27,4 +27,6 @@
   <symbol id="chevron-right" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
   <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
   <symbol id="scale" viewBox="0 0 24 24"><path d="M12 3v17m-5 1h10M4 8h16M5 8l-3 6h6L5 8Zm14 0-3 6h6l-3-6Z"/></symbol>
+  <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+  <symbol id="moon" viewBox="0 0 24 24"><path d="M20.5 15a8.8 8.8 0 0 1-11.5-11.5A8.8 8.8 0 1 0 20.5 15Z"/></symbol>
 </svg>

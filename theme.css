@@ -1,0 +1,98 @@
+:root {
+  color-scheme: dark;
+  --bg: #101214;
+  --panel: #17191d;
+  --panel2: #1d2025;
+  --line: #2c3037;
+  --text: #f5f5f5;
+  --muted: #9da2aa;
+  --strong: #fff;
+  --orange: #f28b42;
+  --orange2: #c86627;
+  --accent-text: #f28b42;
+  --accent-tint: #f28b421a;
+  --green: #27c96f;
+  --red: #ff5d5d;
+  --yellow: #f6c453;
+  --blue: #5ca8ff;
+  --field-bg: #111417;
+  --raised-bg: #1a1c20;
+  --control-bg: #25292e;
+  --line-strong: #343b45;
+  --nav-bg: rgba(16,18,20,.97);
+  --hero-start: #24272c;
+  --warm-start: #27221d;
+  --warm-border: #5a4028;
+  --success-bg: #092719;
+  --success-border: #1f8c4c;
+  --danger-bg: #331a1a;
+  --danger-fg: #ffb1b1;
+  --warning-bg: #2a2417;
+  --warning-border: rgba(246,196,83,.35);
+  --danger-tint: rgba(255,93,93,.13);
+  --warning-tint: rgba(246,196,83,.13);
+  --danger-border: rgba(255,93,93,.4);
+  --login-glow: #2a2119;
+  --badge-text: #16181c;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #fff;
+  --panel: #fff;
+  --panel2: #f7f8fa;
+  --line: #dadee5;
+  --text: #1c2430;
+  --muted: #536071;
+  --strong: #161e2a;
+  --orange2: #a94d12;
+  --accent-text: #9c400e;
+  --accent-tint: #fff1e5;
+  --green: #126d3a;
+  --red: #a32634;
+  --yellow: #795207;
+  --blue: #235ea4;
+  --field-bg: #f7f9fc;
+  --raised-bg: #fbfcfe;
+  --control-bg: #eef1f5;
+  --line-strong: #bec8d5;
+  --nav-bg: rgba(255,255,255,.98);
+  --hero-start: #f0f4f9;
+  --warm-start: #fff5ec;
+  --warm-border: #e8c19f;
+  --success-bg: #eff9f2;
+  --success-border: #9bcead;
+  --danger-bg: #fff0f1;
+  --danger-fg: #931d2b;
+  --warning-bg: #fff8e8;
+  --warning-border: #dec184;
+  --danger-tint: #ffe6e8;
+  --warning-tint: #fff0cc;
+  --danger-border: #e9aab0;
+  --login-glow: #fff0e3;
+  --badge-text: #fff;
+}
+
+.theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .35em;
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 9px;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.theme-toggle .ui-icon { width: 18px; height: 18px; color: var(--accent-text); }
+.theme-toggle:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
