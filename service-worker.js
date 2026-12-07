@@ -1,10 +1,12 @@
-const CACHE = 'sumer-rest-pwa-v4';
+const CACHE = 'sumer-rest-pwa-v5';
 
 const SHELL = [
   './',
   './index.html',
   './inventory-count.html',
   './operations-test.html',
+  './fonts/arabic.css',
+  './fonts/IBMPlexSansArabic-Regular.woff2',
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png',
