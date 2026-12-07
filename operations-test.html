@@ -48,6 +48,11 @@ dialog::backdrop{background:#000a}dialog label{display:grid;gap:6px;margin:12px 
 <div id="list" class="card"></div>
 
 <button id="more" class="secondary" hidden>عرض المزيد</button>
+<dialog id="issueBatchDialog" aria-labelledby="issueBatchTitle">
+ <h2 id="issueBatchTitle">سند الصرف</h2>
+ <div id="issueBatchContent" aria-live="polite"></div>
+ <form method="dialog"><button type="submit" class="secondary">إغلاق</button></form>
+</dialog>
 <dialog id="editDialog" aria-labelledby="editTitle">
  <h2 id="editTitle">تعديل الكمية</h2>
  <p id="editStock"></p>
@@ -163,13 +168,16 @@ function clearFilters(){
 function render(records,append){
  const html=records.map(x=>{
   const type=x.kind,sign=x.table==='stock_issues'?'−':'+';
+  const batchMatch=type==='issue'&&String(x.note||'').match(/(?:^|\n)سند صرف #([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?=\n|$)/i);
+  const note=batchMatch?String(x.note).replace(batchMatch[0],'').trim():x.note;
+  const batchButton=batchMatch?'<button type="button" class="secondary" data-issue-batch="'+esc(batchMatch[1])+'" data-issue-id="'+esc(x.id)+'">عرض سند الصرف '+esc(batchMatch[1].slice(0,8).toUpperCase())+'</button>':'';
   const editButton=role==='admin'?'<button class="secondary edit-quantity" data-table="'+esc(x.table)+'" data-id="'+esc(x.id)+'">تعديل الكمية وسجل التصحيحات</button>':'';
   return '<article class="item"><div class="head"><b>'+esc(x.product?.name||'صنف غير معروف')+'</b><span class="type '+type+'">'+operationLabel(type)+'</span></div>'+
    '<div class="meta">الكمية: <b>'+sign+esc(x.quantity)+'</b> '+esc(x.product?.unit||'')+
    ' · سعر الوحدة: '+esc(x.unit_price_snapshot??'—')+' د.ع<br>الباركود: '+esc(x.product?.barcode||'—')+
    '<br>المستلم: '+esc(x.received_by_name||'—')+' · القسم: '+esc(x.department_name||'—')+
-   '<br>السبب: '+esc(x.reason||'—')+' · ملاحظة: '+esc(x.note||'—')+
-   '<br>الوقت: '+esc(iraqTime(x.created_at))+'</div>'+editButton+'</article>';
+   '<br>السبب: '+esc(x.reason||'—')+' · ملاحظة: '+esc(note||'—')+
+   '<br>الوقت: '+esc(iraqTime(x.created_at))+'</div>'+batchButton+editButton+'</article>';
  }).join('');
  if(append)$('list').insertAdjacentHTML('beforeend',html);
  else $('list').innerHTML=html||'<p class="empty">لا توجد عمليات مطابقة.</p>';
@@ -224,7 +232,31 @@ async function saveEdit(event){
   if(error.code==='40001')$('editStatus').textContent+=' أغلق النافذة وأعد فتح العملية.';
  }finally{editBusy=false;$('saveEdit').disabled=false;$('closeEdit').disabled=false;}
 }
+let issueBatchRead=0;
+async function openIssueBatch(batchId,issueId){
+ const sequence=++issueBatchRead;
+ const dialog=$('issueBatchDialog'), content=$('issueBatchContent');
+ content.textContent='جاري تحميل السند…';
+ if(!dialog.open)dialog.showModal();
+ try{
+  const result=await request('rpc/read_issue_batch_v1',{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({p_batch_id:batchId,p_issue_id:issueId})});
+  if(sequence!==issueBatchRead||!dialog.open)return;
+  const format=n=>Number(n).toLocaleString('ar-IQ');
+  const total=result.lines.reduce((sum,line)=>sum+Number(line.quantity)*Number(line.unit_price),0);
+  const lines=result.lines.map(line=>'<li><b>'+esc(line.product_name)+'</b> · '+esc(format(line.quantity))+' '+esc(line.unit)+
+   ' · '+esc(format(Number(line.quantity)*Number(line.unit_price)))+' د.ع</li>').join('');
+  content.innerHTML='<p><b>'+esc(result.batch_id.slice(0,8).toUpperCase())+'</b> · '+esc(iraqTime(result.created_at))+'</p>'+
+   '<p>'+esc(result.recipient_name)+' · '+esc(result.department)+'</p>'+
+   (result.note?'<p>'+esc(result.note)+'</p>':'')+'<ul>'+lines+'</ul>'+
+   '<p>إجمالي قيمة الصرف <b>'+esc(format(total))+' د.ع</b></p>';
+ }catch(error){
+  if(sequence===issueBatchRead&&dialog.open)content.textContent=error.message;
+ }
+}
 $('list').addEventListener('click',e=>{
+ const batch=e.target.closest('button[data-issue-batch]');
+ if(batch){openIssueBatch(batch.dataset.issueBatch,batch.dataset.issueId);return;}
  const button=e.target.closest('[data-table][data-id]');
  if(button)openEdit(button.dataset.table,button.dataset.id);
 });

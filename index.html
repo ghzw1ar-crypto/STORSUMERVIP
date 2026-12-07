@@ -41,6 +41,8 @@ body{min-height:100vh}
 .stock-value-meta{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0 0}
 .stock-value-meta>div{background:#111417;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
 .stock-value-meta dt{font-size:12px;color:#bfc3ca}
+#issueRecipientFields{border:0;padding:0;margin:0;min-width:0}
+.batch-line{align-items:center;gap:10px}.batch-line-actions{display:flex;gap:5px;flex-shrink:0}.batch-line-actions .secondary{width:auto;margin:0;padding:7px 10px;font-size:12px}
 .stock-value-meta dd{margin:4px 0 0;color:#fff;font-size:15px;font-weight:800;overflow-wrap:anywhere}
 @media(max-width:430px){.stock-value-main{font-size:26px}.stock-value-meta{grid-template-columns:1fr}}
 
@@ -288,7 +290,18 @@ body{min-height:100vh}
 <main id="issue" class="screen hidden">
   <div class="bar"><button class="back" onclick="showScreen('dashboard')">‹</button><div class="title">صرف من المخزن</div><span>📤</span></div>
 
+  <section id="issueBatchCard" class="card hidden" aria-labelledby="issueBatchHeading">
+    <h2 id="issueBatchHeading">سند صرف</h2>
+    <p id="issueBatchEmpty" class="muted">اختر الأصناف بالباركود أو بالبحث، ثم راجع السند قبل الصرف.</p>
+    <div id="issueBatchLines"></div>
+    <div id="issueBatchEstimate" class="row hidden"><span>القيمة التقديرية</span><b id="issueBatchTotal" class="yellow">—</b></div>
+    <button id="reviewIssueBatchBtn" type="button" class="primary hidden" onclick="reviewIssueBatch()">مراجعة السند</button>
+    <button id="continueIssueBatchBtn" type="button" class="secondary hidden" onclick="showIssuePicker()">إضافة صنف آخر</button>
+    <button type="button" class="secondary" onclick="cancelIssueBatch()">إلغاء السند</button>
+  </section>
+
   <div id="scanView" class="card center">
+    <button id="startIssueBatchBtn" type="button" class="secondary" onclick="startIssueBatch()">صرف عدة أصناف بسند واحد</button>
     <h2>امسح الباركود</h2>
     <p class="muted">وجه كاميرا الجهاز على باركود الصنف</p>
     <div id="html5qr" aria-label="معاينة كاميرا الباركود"></div>
@@ -302,6 +315,7 @@ body{min-height:100vh}
   </div>
 
   <div id="itemView" class="hidden">
+    <div id="issueSelectedItem">
     <div class="card">
       <div class="green">✓ تم التعرف على الصنف</div>
       <h2 id="itemName">—</h2>
@@ -313,6 +327,14 @@ body{min-height:100vh}
       <b>الكمية المطلوب صرفها</b>
       <div class="qtybox"><button type="button" onclick="changeQty(-1)">−</button><input id="qty" type="number" min="0" step="any" inputmode="decimal" value="1" oninput="manualQtyChange()" aria-label="الكمية المطلوب صرفها"><button type="button" onclick="changeQty(1)">+</button></div>
       <div class="row"><span>المتبقي بعد الصرف</span><b id="remaining" class="green">—</b></div>
+      <div id="issueBatchItemActions" class="hidden">
+        <button type="button" class="primary" onclick="addIssueBatchItem()">إضافة الصنف للسند</button>
+        <button type="button" class="secondary" onclick="showIssuePicker()">رجوع إلى اختيار الأصناف</button>
+      </div>
+    </div>
+    </div>
+    <div id="issueFields" class="card">
+      <fieldset id="issueRecipientFields">
       <div class="field"><label for="issueDepartment">القسم *</label><select id="issueDepartment" onchange="refreshRecipients()"><option value="">اختر القسم</option></select><button id="addDepartmentBtn" class="secondary hidden" type="button" onclick="addIssueDepartment()">+ إضافة قسم — المدير</button></div>
       <div class="field"><label for="receiver">المستلم *</label><select id="receiver" disabled><option value="">اختر القسم أولًا</option></select>
         <div id="recipientActions" class="hidden">
@@ -323,11 +345,23 @@ body{min-height:100vh}
       </div>
       <div class="field"><label>سبب الصرف</label><select id="reason"><option>استخدام يومي</option><option>طلب قسم</option><option>تالف</option><option>أخرى</option></select></div>
       <div class="field"><label>ملاحظات</label><textarea id="notes" rows="2"></textarea></div>
-      <button class="primary" onclick="confirmIssue()">✓ تأكيد الصرف</button>
-      <button class="secondary" onclick="resetIssue()">إلغاء</button>
+      </fieldset>
+      <div id="singleIssueActions">
+        <button id="confirmIssueBtn" class="primary" onclick="confirmIssue()">✓ تأكيد الصرف</button>
+        <button class="secondary" onclick="resetIssue()">إلغاء</button>
+      </div>
+      <button id="saveIssueBatchBtn" class="primary hidden" onclick="saveIssueBatch()">✓ تأكيد صرف السند</button>
+      <p id="issueBatchStatus" class="error" role="status"></p>
     </div>
   </div>
 
+  <section id="issueBatchReceipt" class="card hidden" aria-labelledby="batchReceiptTitle">
+    <h2 id="batchReceiptTitle">تم تسجيل سند الصرف</h2>
+    <p id="batchReceiptHeader"></p>
+    <div id="batchReceiptLines"></div>
+    <div class="row"><span>إجمالي قيمة الصرف</span><b id="batchReceiptTotal" class="yellow">—</b></div>
+    <button class="primary" onclick="resetIssue()">صرف جديد</button>
+  </section>
   <div id="successView" class="hidden success">
     <div class="check">✓</div><h2>تم الصرف بنجاح</h2>
     <div class="card">
@@ -1077,7 +1111,7 @@ function showScreen(id){
   ['dashboard','inventory','issue','receive','report','notifications'].forEach(x=>$(x).classList.toggle('hidden',x!==id));
   document.querySelectorAll('.nav').forEach(n=>n.classList.remove('active'));
   if(id==='dashboard')$('navDashboard').classList.add('active');
-  if(id==='issue'){resetIssue();loadIssueDepartments().catch(e=>{$('scanError').textContent='تعذر تحميل الأقسام. أعد فتح صفحة الصرف.';});}
+  if(id==='issue'){if(issueBatch?.actor!==currentUser?.id)resetIssue();loadIssueDepartments().catch(e=>{$('scanError').textContent='تعذر تحميل الأقسام. أعد فتح صفحة الصرف.';});}
   if(id==='receive'){resetReceive(false);restorePendingReceipt();}
   if(id==='inventory')renderInventory();
   if(id==='report')loadSelectedReport();
@@ -1165,13 +1199,14 @@ function searchIssueProduct(){
   box.innerHTML=arr.map(({p,s})=>`<button class="action" style="width:100%;text-align:right;margin-bottom:8px" onclick="selectIssueProduct('${p.id}')"><div><b>${esc(p.name)}</b><small>${esc(p.barcode||'بدون باركود')} · المتوفر ${num(s.quantity)} ${esc(p.unit||'وحدة')} · ${money(p.unit_price)}</small></div></button>`).join('');
 }
 async function selectIssueProduct(id){
+  if(issueSaving)return;
   const p=productById(id);
   const s=warehouseStock(id);
   if(!p?.active||!s||Number(s.quantity)<=0){$('scanError').textContent='الصنف غير موجود أو لا توجد كمية في المخزن.';return}
-  stopScanner();product=p;stockRow=s;qty=initialIssueQuantity(p,Number(s.quantity));
+  stopScanner();product=p;stockRow=s;qty=issueBatch?.lines.get(p.id)?.quantity??initialIssueQuantity(p,Number(s.quantity));
   $('itemName').textContent=p.name;$('itemBarcode').textContent=p.barcode||'بدون باركود';
   $('itemAvailable').textContent=num(s.quantity)+' '+(p.unit||'وحدة');$('itemPrice').textContent=money(p.unit_price);
-  renderIssueQty();$('scanView').classList.add('hidden');$('itemView').classList.remove('hidden');
+  showSelectedIssueItem();
 }
 
 function manualLookup(){
@@ -1180,6 +1215,7 @@ function manualLookup(){
   lookupBarcode(code)
 }
 async function lookupBarcode(code,isCurrent=()=>true){
+  if(issueSaving)return false;
   const request=++barcodeLookup;
   const current=()=>request===barcodeLookup&&isCurrent();
   $('scanError').textContent='جاري البحث عن الباركود…';
@@ -1200,11 +1236,11 @@ async function lookupBarcode(code,isCurrent=()=>true){
       $('scanError').textContent='تمت قراءة باركود '+found.name+'، والرصيد المتاح للصرف صفر.';
       return false;
     }
-    product=found;stockRow=balance;qty=initialIssueQuantity(found,Number(balance.quantity));
+    product=found;stockRow=balance;qty=issueBatch?.lines.get(found.id)?.quantity??initialIssueQuantity(found,Number(balance.quantity));
     $('itemName').textContent=product.name;$('itemBarcode').textContent=product.barcode||code;
     $('itemAvailable').textContent=num(stockRow.quantity)+' '+product.unit;
     $('itemPrice').textContent=money(product.unit_price);
-    renderIssueQty();$('scanView').classList.add('hidden');$('itemView').classList.remove('hidden');
+    showSelectedIssueItem();
     stopScanner();
     return true;
   }catch(error){
@@ -1317,7 +1353,7 @@ async function confirmIssue(resume=false){
  const actor=currentUser?.id;
  if(!actor||!roleAllowed('issue')){toast('ليس لديك صلاحية الصرف');return;}
  const key=pendingDepartmentIssueKey(actor);
- const confirmButton=document.querySelector('#itemView .primary');
+ const confirmButton=$('confirmIssueBtn');
  const resumeButton=$('resumeIssueBtn');
  const button=resume?resumeButton:confirmButton;
  const buttonLabel=button.textContent;
@@ -1411,9 +1447,222 @@ async function confirmIssue(resume=false){
   button.textContent=buttonLabel;
  }
 }
-function resumeDepartmentIssue(){return confirmIssue(true);}
+function resumeDepartmentIssue(){
+ const actor=currentUser?.id;
+ if(!actor)return;
+ try{
+  const pending=JSON.parse(localStorage.getItem(pendingDepartmentIssueKey(actor))||'null');
+  return pending?.kind==='batch'?saveIssueBatch(true):confirmIssue(true);
+ }catch(error){alert(error.message);}
+}
 
-function resetIssue(){if(issueSaving)return;$('issueDepartment').value='';refreshRecipients();$('notes').value='';stopScanner();$('scanView').classList.remove('hidden');$('itemView').classList.add('hidden');$('successView').classList.add('hidden');$('scanError').textContent='';if($('manualBarcode'))$('manualBarcode').value='';if($('issueNameSearch'))$('issueNameSearch').value='';if($('issueSearchResults'))$('issueSearchResults').innerHTML='';product=null;stockRow=null;qty=1}
+let issueBatch=null;
+function showSelectedIssueItem(){
+ if(issueSaving)return;
+ renderIssueQty();
+ $('scanView').classList.add('hidden');
+ $('itemView').classList.remove('hidden');
+ $('issueSelectedItem').classList.remove('hidden');
+ $('issueFields').classList.toggle('hidden',!!issueBatch);
+ $('issueBatchItemActions').classList.toggle('hidden',!issueBatch);
+ $('singleIssueActions').classList.toggle('hidden',!!issueBatch);
+ $('saveIssueBatchBtn').classList.add('hidden');
+ if(issueBatch)renderIssueBatch(false);
+}
+function showIssuePicker(){
+ if(issueSaving)return;
+ stopScanner();
+ $('itemView').classList.add('hidden');
+ $('scanView').classList.remove('hidden');
+ $('scanError').textContent='';
+ $('manualBarcode').value='';
+ $('issueNameSearch').value='';
+ $('issueSearchResults').textContent='';
+ $('issueBatchStatus').textContent='';
+ product=null;stockRow=null;qty=1;
+ if(issueBatch)renderIssueBatch(false);
+}
+function startIssueBatch(){
+ const actor=currentUser?.id;
+ if(issueSaving||!actor||!roleAllowed('issue'))return;
+ if(localStorage.getItem(pendingDepartmentIssueKey(actor))){
+  alert('استكمل الصرف السابق قبل إنشاء سند جديد.');
+  return;
+ }
+ if(!selectedWarehouse){alert('تعذر تحديد المخزن. حدّث الصفحة وحاول مرة ثانية.');return;}
+ issueBatch={actor,warehouseId:selectedWarehouse.id,lines:new Map()};
+ $('startIssueBatchBtn').classList.add('hidden');
+ $('issueBatchCard').classList.remove('hidden');
+ showIssuePicker();
+}
+function pendingIssueBatch(){
+ if(!issueBatch||!currentUser?.id)return false;
+ try{return JSON.parse(localStorage.getItem(pendingDepartmentIssueKey(currentUser.id))||'null')?.kind==='batch';}
+ catch{return false;}
+}
+function renderIssueBatch(review){
+ const pending=pendingIssueBatch();
+ $('issueRecipientFields').disabled=pending;
+ $('saveIssueBatchBtn').textContent=pending?'استكمال تأكيد السند':'✓ تأكيد صرف السند';
+ $('continueIssueBatchBtn').disabled=pending;
+ const lines=[...issueBatch.lines.values()];
+ $('issueBatchEmpty').classList.toggle('hidden',lines.length>0);
+ $('issueBatchEstimate').classList.toggle('hidden',!lines.length);
+ $('reviewIssueBatchBtn').classList.toggle('hidden',review||!lines.length);
+ $('continueIssueBatchBtn').classList.toggle('hidden',!review);
+ $('issueBatchTotal').textContent=money(lines.reduce((sum,x)=>sum+x.quantity*x.price,0));
+ $('issueBatchLines').innerHTML=lines.map(x=>`<div class="row batch-line"><div><b>${esc(x.name)}</b><div class="muted">${esc(num(x.quantity)+' '+x.unit)}</div></div><div class="batch-line-actions"><button type="button" class="secondary" data-batch-edit="${esc(x.id)}" ${pending?'disabled':''} aria-label="تعديل كمية ${esc(x.name)}">تعديل</button><button type="button" class="secondary" data-batch-remove="${esc(x.id)}" ${pending?'disabled':''} aria-label="حذف ${esc(x.name)} من السند">حذف</button></div></div>`).join('');
+}
+function editIssueBatchItem(id){
+ if(issueSaving||pendingIssueBatch()||!issueBatch?.lines.has(id))return;
+ showIssuePicker();
+ selectIssueProduct(id);
+}
+function removeIssueBatchItem(id){
+ if(issueSaving||pendingIssueBatch()||!issueBatch)return;
+ issueBatch.lines.delete(id);
+ const reviewing=!$('saveIssueBatchBtn').classList.contains('hidden')&&!$('itemView').classList.contains('hidden');
+ if(!issueBatch.lines.size){showIssuePicker();return;}
+ renderIssueBatch(reviewing);
+ $('issueBatchStatus').textContent='';
+}
+function addIssueBatchItem(){
+ if(issueSaving||pendingIssueBatch()||!issueBatch||!product||!stockRow)return;
+ if(stockRow.warehouse_id!==issueBatch.warehouseId){alert('اختر جميع أصناف السند من المخزن نفسه.');return;}
+ if(!Number.isFinite(qty)||qty<=0||qty>Number(stockRow.quantity)){alert('أدخل كمية موجبة ضمن الرصيد المتاح.');return;}
+ if(issueUsesWholeUnits(product)&&!Number.isInteger(qty)){alert('أدخل عددًا صحيحًا لهذه الوحدة.');return;}
+ if(issueBatch.lines.size>=50&&!issueBatch.lines.has(product.id)){alert('يمكن إضافة ٥٠ صنفًا في السند الواحد.');return;}
+ issueBatch.lines.set(product.id,{id:product.id,name:product.name,unit:product.unit,quantity:qty,price:Number(product.unit_price||0)});
+ showIssuePicker();
+}
+function reviewIssueBatch(){
+ if(issueSaving||!issueBatch?.lines.size)return;
+ stopScanner();
+ $('scanView').classList.add('hidden');
+ $('itemView').classList.remove('hidden');
+ $('issueSelectedItem').classList.add('hidden');
+ $('issueFields').classList.remove('hidden');
+ $('singleIssueActions').classList.add('hidden');
+ $('saveIssueBatchBtn').classList.remove('hidden');
+ renderIssueBatch(true);
+}
+function cancelIssueBatch(){
+ if(issueSaving||!issueBatch)return;
+ if(pendingIssueBatch()){alert('استكمل تأكيد السند حتى تعرف إذا تم الصرف.');return;}
+ if(issueBatch.lines.size&&!confirm('إلغاء السند قبل الصرف؟'))return;
+ resetIssue();
+}
+function showIssueBatchReceipt(result){
+ resetIssue();
+ $('scanView').classList.add('hidden');
+ $('issueBatchReceipt').classList.remove('hidden');
+ const date=new Date(result.created_at).toLocaleString('ar-IQ',{timeZone:'Asia/Baghdad'});
+ $('batchReceiptHeader').textContent='سند '+result.batch_id.slice(0,8).toUpperCase()+' · '+result.recipient_name+' · '+result.department+' · '+date;
+ $('batchReceiptLines').innerHTML=result.lines.map(x=>`<div class="row"><span>${esc(x.product_name)} · ${esc(num(x.quantity)+' '+x.unit)}</span><b>${esc(money(Number(x.quantity)*Number(x.unit_price)))}</b></div>`).join('');
+ $('batchReceiptTotal').textContent=money(result.lines.reduce((sum,x)=>sum+Number(x.quantity)*Number(x.unit_price),0));
+}
+async function saveIssueBatch(resume=false){
+ const actor=currentUser?.id;
+ if(issueSaving||!actor||!roleAllowed('issue'))return;
+ const key=pendingDepartmentIssueKey(actor);
+ const button=$('saveIssueBatchBtn'),resumeButton=$('resumeIssueBtn');
+ let serialized;
+ let request;
+ try{
+  serialized=localStorage.getItem(key);
+  request=JSON.parse(serialized||'null');
+  if(resume){
+   if(request?.kind!=='batch')return;
+  }else{
+   if(request?.kind==='batch')return saveIssueBatch(true);
+   if(request)throw Error('استكمل الصرف السابق قبل إرسال سند جديد.');
+   if(!issueBatch?.lines.size)return;
+   const department=$('issueDepartment').value;
+   const recipient=departmentRecipients.find(x=>x.id===$('receiver').value&&x.active);
+   if(!issueDepartments.some(x=>x.id===department))throw Error('اختر القسم من القائمة.');
+   if(!recipient)throw Error('اختر مستلمًا فعالًا من القسم.');
+   const lines=[...issueBatch.lines.values()];
+   const note=$('notes').value.trim();
+   if(note.length>1000)throw Error('اختصر الملاحظة إلى ١٠٠٠ حرف.');
+   request={kind:'batch',id:crypto.randomUUID(),draft:lines,payload:{
+    p_warehouse_id:issueBatch.warehouseId,p_department_id:department,p_recipient_id:recipient.id,
+    p_reason:$('reason').value||null,p_note:note||null,
+    p_items:lines.map(x=>({product_id:x.id,quantity:x.quantity}))
+   }};
+   serialized=JSON.stringify(request);
+   localStorage.setItem(key,serialized);
+  }
+ }catch(error){
+  if(resume)alert(error.message);
+  else $('issueBatchStatus').textContent=error.message;
+  return;
+ }
+
+ issueSaving=true;
+ button.disabled=resumeButton.disabled=true;
+ const buttonLabel=button.textContent;
+ button.textContent=resume?'جاري التحقق من السند…':'جاري صرف السند…';
+ $('issueBatchStatus').textContent='';
+ stopScanner();
+ let confirmed=null;
+ try{
+  const result=await api('rpc/save_issue_batch_v1',{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({p_request_id:request.id,...request.payload})});
+  if(!result?.success||!Array.isArray(result.lines))throw Error('لم يصل تأكيد السند.');
+  if(localStorage.getItem(key)===serialized)localStorage.removeItem(key);
+  confirmed=result;
+ }catch(error){
+  let detail;
+  try{detail=JSON.parse(error.message);}catch{}
+  if(['22023','23502','23503','23514'].includes(detail?.code)){
+   if(localStorage.getItem(key)===serialized)localStorage.removeItem(key);
+   if(currentUser?.id===actor){
+    if(!issueBatch){
+     issueBatch={actor,warehouseId:request.payload.p_warehouse_id,lines:new Map(request.draft.map(x=>[x.id,x]))};
+     $('startIssueBatchBtn').classList.add('hidden');
+     $('issueBatchCard').classList.remove('hidden');
+     $('issueDepartment').value=request.payload.p_department_id;
+     $('reason').value=request.payload.p_reason||'استخدام يومي';
+     $('notes').value=request.payload.p_note||'';
+     refreshRecipients(request.payload.p_recipient_id);
+    }
+   }
+  }
+  if(currentUser?.id===actor){
+   const message=(detail?.message||error.message)+(localStorage.getItem(key)?' استكمل الصرف السابق للتحقق من السند نفسه.':'');
+   if(resume)alert(message);
+   else $('issueBatchStatus').textContent=message;
+  }
+ }finally{
+  issueSaving=false;
+  button.disabled=resumeButton.disabled=false;
+  button.textContent=buttonLabel;
+ }
+ if(currentUser?.id!==actor)return;
+ if(confirmed){showIssueBatchReceipt(confirmed);await loadAll();}
+ else if(issueBatch){
+  reviewIssueBatch();
+  if(!localStorage.getItem(key))await loadAll();
+ }
+}
+
+function resetIssue(){
+ if(issueSaving)return;
+ issueBatch=null;
+ $('issueRecipientFields').disabled=false;
+ $('issueDepartment').value='';refreshRecipients();$('notes').value='';
+ $('issueBatchCard').classList.add('hidden');
+ $('issueBatchReceipt').classList.add('hidden');
+ $('startIssueBatchBtn').classList.remove('hidden');
+ $('successView').classList.add('hidden');
+ showIssuePicker();
+}
+
+$('issueBatchLines').addEventListener('click',event=>{
+ const button=event.target.closest('button');
+ if(button?.dataset.batchEdit)editIssueBatchItem(button.dataset.batchEdit);
+ if(button?.dataset.batchRemove)removeIssueBatchItem(button.dataset.batchRemove);
+});
 
 function ean13Checksum(first12){
   const d=String(first12).replace(/\D/g,'').slice(0,12).padStart(12,'0');

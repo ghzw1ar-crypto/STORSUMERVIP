@@ -1,9 +1,10 @@
-const CACHE = 'sumer-rest-pwa-v3';
+const CACHE = 'sumer-rest-pwa-v4';
 
 const SHELL = [
   './',
   './index.html',
   './inventory-count.html',
+  './operations-test.html',
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -47,15 +48,14 @@ self.addEventListener('fetch', event => {
 
   if (req.method !== 'GET') return;
 
-  // جلب الرئيسية والجرد من الشبكة أولاً
-  const isInventoryCount = url.origin === self.location.origin && url.pathname.endsWith('/inventory-count.html');
-  const isAppShell =
-    isInventoryCount ||
-    url.pathname.endsWith('/index.html') ||
-    url.pathname.endsWith('/STORSUMERVIP/') ||
-    url.pathname.endsWith('/STORSUMERVIP');
+  // جلب صفحات التطبيق من الشبكة أولاً
+  const page = url.pathname.split('/').pop();
+  const appPage =
+    url.origin === self.location.origin &&
+    (['index.html','inventory-count.html','operations-test.html'].includes(page) ||
+      url.pathname.endsWith('/STORSUMERVIP/') || page === 'STORSUMERVIP');
 
-  if (isAppShell) {
+  if (appPage) {
     event.respondWith(
       fetch(req, { cache: 'no-store' })
         .then(response => {
@@ -67,7 +67,7 @@ self.addEventListener('fetch', event => {
         })
         .catch(() =>
           caches.match(req).then(
-            cached => cached || caches.match(isInventoryCount ? './inventory-count.html' : './index.html')
+            cached => cached || caches.match(page.endsWith('.html') ? './' + page : './index.html')
           )
         )
     );
