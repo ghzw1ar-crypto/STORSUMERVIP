@@ -72,7 +72,7 @@ vm.runInContext(functions+`
   element('issueDepartment').value = 'dept';
   element('receiver').value = 'person';
   await context.saveIssueBatch();
-  assert.deepEqual(calls[0].p_items, [{ product_id: 'p1', quantity: 2.5 }, { product_id: 'p2', quantity: 1.5 }]);
+  assert.deepEqual(calls[0].p_items, [{ product_id: 'p1', quantity: 2.5, unit: 'كيلو' }, { product_id: 'p2', quantity: 1.5, unit: 'لتر' }]);
   assert.equal(storage.size, 1);
 
   // Reopening the page destroys the draft but preserves the request.

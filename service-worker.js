@@ -1,4 +1,4 @@
-const CACHE = 'sumer-rest-pwa-v8';
+const CACHE = 'sumer-rest-pwa-v9';
 
 const SHELL = [
   './',

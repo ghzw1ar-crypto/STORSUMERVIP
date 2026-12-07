@@ -41,7 +41,7 @@ vm.runInContext(s.slice(s.indexOf('function issueUsesWholeUnits('),s.indexOf('fu
  calls=[];
  await Promise.all([c.resumeDepartmentIssue(),c.resumeDepartmentIssue()]);
  assert.deepEqual(saved,originalBody);
- assert.deepEqual(calls,['rpc/issue_to_recipient','stock_issues?select=quantity,created_at,unit_price_snapshot,received_by_name,department_name,product:products(name,unit)&id=eq.'+pending.id+'&limit=1']);
+ assert.deepEqual(calls,['rpc/issue_to_recipient_v2','stock_issues?select=quantity,created_at,unit_snapshot,unit_price_exact,unit_price_snapshot,received_by_name,department_name,product:products(name,unit)&id=eq.'+pending.id+'&limit=1']);
  assert.equal(data.has(key),false);
  assert.equal(get('doneName').textContent,'طحين');
  assert.equal(get('doneQty').textContent,'2 كيلو');
@@ -49,7 +49,7 @@ vm.runInContext(s.slice(s.indexOf('function issueUsesWholeUnits('),s.indexOf('fu
  assert.equal(get('doneRemaining').textContent,'—');
 
  // Older pending requests still use their original endpoint and original name.
- const {p_recipient_id,...legacy}=pending.payload;
+ const {p_recipient_id,p_unit,...legacy}=pending.payload;
  data.set(key,JSON.stringify({id:'legacy',payload:{...legacy,p_received_by_name:'مستلم قديم'}}));
  rpcError=new Error('network unavailable');
  await c.resumeDepartmentIssue();

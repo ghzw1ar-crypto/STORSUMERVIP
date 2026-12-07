@@ -279,10 +279,15 @@ body{min-height:100vh}
     <input id="editProductId" type="hidden">
     <div class="field"><label>اسم الصنف *</label><input id="editProductName"></div>
     <div class="field"><label>الباركود *</label><input id="editProductBarcode" inputmode="numeric"></div>
-    <div class="field"><label>الوحدة *</label><select id="editProductUnit"><option>حبة</option><option>كرتون</option><option>غرام</option><option>كيلو</option><option>كيس</option><option>علبة</option><option>لتر</option><option>صندوق</option></select></div>
+    <div class="field"><label for="editProductUnit">وحدة الصرف والرصيد *</label><select id="editProductUnit"><option>حبة</option><option>كرتون</option><option>غرام</option><option>كيلو</option><option>كيس</option><option>علبة</option><option>لتر</option><option>صندوق</option></select></div>
     <div class="field"><label>الفئة</label><input id="editProductCategory" placeholder="مواد غذائية"></div>
     <div class="field"><label>سعر الوحدة بالدينار العراقي *</label><input id="editProductPrice" type="number" min="0" step="1" inputmode="numeric"></div>
     <div class="field"><label>الحد الأدنى للمخزون</label><input id="editProductMin" type="number" min="0" step="0.01" inputmode="decimal"></div>
+    <div id="editPackageCard" class="card hidden">
+      <div class="field"><label id="editPackageLabel" for="editPackageSize">الكمية داخل العبوة</label><input id="editPackageSize" type="number" min="0" inputmode="decimal" step="any"></div>
+      <button type="button" id="editPackageButton" class="secondary" onclick="configureProductPackage()">معاينة إعداد العبوة</button>
+      <p id="editPackageStatus" class="error" role="status"></p>
+    </div>
     <div class="card" style="margin:14px 0;padding:12px">
       <div class="muted">المخزن: <span id="editProductWarehouseLabel"></span></div>
       <div class="field"><label for="editProductCurrentQty">الكمية الحالية</label><input id="editProductCurrentQty" type="number" readonly></div>
@@ -388,22 +393,25 @@ body{min-height:100vh}
   <div class="bar"><button class="back" type="button" onclick="showScreen('dashboard')" aria-label="العودة للرئيسية"><svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg#chevron-right"></use></svg></button><div class="title">دخول البضاعة</div><svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg#inbound"></use></svg></div>
   <div class="card">
     <div class="field"><label>اسم الصنف *</label><input id="receiveName" placeholder="مثلاً: ماء لايف"></div>
-    <div class="field"><label>الباركود</label><input id="receiveBarcode" inputmode="numeric" placeholder="اتركه فارغاً للتوليد التلقائي" oninput="receiptMatchedBarcode=null;previewReceiveBarcode()" onblur="lookupReceiptBarcode().catch(e=>{$('receiveStatus').textContent=e.message})"></div>
+    <div class="field"><label>الباركود</label><input id="receiveBarcode" inputmode="numeric" placeholder="اتركه فارغاً للتوليد التلقائي" oninput="clearReceiptMatch();previewReceiveBarcode()" onblur="lookupReceiptBarcode().catch(e=>{$('receiveStatus').textContent=e.message})"></div>
     <button class="secondary" type="button" onclick="generateReceiveBarcode()"><svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg#refresh"></use></svg> توليد باركود جديد</button>
     <div class="barcode-preview" id="receiveBarcodePreview"><div class="muted">سيظهر الباركود هنا تلقائياً</div></div>
     <div class="barcode-help">إذا كان الصنف موجوداً استخدم باركوده الحالي. وإذا كان جديداً اترك الحقل فارغاً ليتم توليد باركود EAN-13 تلقائياً.</div>
-    <div class="field"><label>الوحدة *</label><select id="receiveUnit"><option>حبة</option><option>كرتون</option><option>غرام</option><option>كيلو</option><option>كيس</option><option>علبة</option><option>لتر</option><option>صندوق</option></select></div>
+    <div class="field"><label for="receiveUnit">وحدة الصرف والرصيد *</label><select id="receiveUnit" onchange="$('receiveSize').value='';updateReceiptPackaging()"><option>حبة</option><option>كرتون</option><option>غرام</option><option>كيلو</option><option>كيس</option><option>علبة</option><option>لتر</option><option>صندوق</option></select></div>
     <div class="field"><label>الفئة</label><input id="receiveCategory" placeholder="مواد غذائية"></div>
-    <div class="field"><label>الكمية الواردة *</label><input id="receiveQty" type="number" min="0.01" step="0.01" inputmode="decimal"></div>
-    <div class="field"><label>سعر الوحدة بالدينار العراقي *</label><input id="receivePrice" type="number" min="0" step="1" inputmode="numeric"></div>
-    <div class="field"><label>الحد الأدنى للمخزون</label><input id="receiveMin" type="number" min="0" step="0.01" value="0"></div>
+    <div id="receiveModeField" class="field hidden"><label for="receiveMode">طريقة الاستلام</label><select id="receiveMode" onchange="updateReceiptPackaging(true)"><option value="base">بوحدة الصرف</option><option value="package">بالعبوة</option></select></div>
+    <div id="receiveSizeField" class="field hidden"><label id="receiveSizeLabel" for="receiveSize">الكمية داخل العبوة</label><input id="receiveSize" type="number" min="0" step="any" inputmode="decimal" oninput="updateReceiptPackaging()"></div>
+    <div class="field"><label id="receiveQtyLabel" for="receiveQty">الكمية الواردة *</label><input id="receiveQty" type="number" min="0" step="any" inputmode="decimal" oninput="updateReceiptPackaging()"></div>
+    <div class="field"><label id="receivePriceLabel" for="receivePrice">سعر الوحدة بالدينار العراقي *</label><input id="receivePrice" type="number" min="0" step="any" inputmode="decimal" oninput="updateReceiptPackaging()"></div>
+    <p id="receivePackagePreview" class="muted hidden" aria-live="polite"></p>
+    <div class="field"><label id="receiveMinLabel" for="receiveMin">الحد الأدنى للمخزون</label><input id="receiveMin" type="number" min="0" step="0.01" value="0"></div>
     <div class="field"><label>ملاحظات</label><textarea id="receiveNote" rows="2"></textarea></div>
     <button class="primary" onclick="saveReceipt()">حفظ ودخول للمخزن</button>
     <div id="receiveStatus" class="error"></div>
   </div>
   <div id="receiveSuccess" class="hidden success">
     <div class="check"><svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg#check-circle"></use></svg></div><h2>تم إدخال البضاعة</h2>
-    <div class="card"><div class="row"><span>الصنف</span><b id="receivedSummary">—</b></div><div class="row"><span>الكمية</span><b id="receivedQty" class="green">—</b></div><div class="row"><span>سعر الوحدة</span><b id="receivedPrice" class="yellow">—</b></div><div class="row"><span>قيمة البضاعة</span><b id="receivedTotal">—</b></div></div>
+    <div class="card"><div class="row"><span>الصنف</span><b id="receivedSummary">—</b></div><div class="row"><span>الكمية</span><b id="receivedQty" class="green">—</b></div><div class="row"><span id="receivedPriceLabel">سعر الوحدة</span><b id="receivedPrice" class="yellow">—</b></div><div class="row"><span>قيمة البضاعة</span><b id="receivedTotal">—</b></div></div>
     <div class="barcode-preview" id="receivedBarcodePreview"><div class="muted">الباركود</div></div>
     <div class="barcode-actions"><button onclick="printReceivedBarcode()"><svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg#printer"></use></svg> طباعة</button><button onclick="downloadReceivedBarcode()"><svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg#download"></use></svg> حفظ صورة</button></div>
     <button class="primary" onclick="resetReceive()">+ إدخال بضاعة أخرى</button>
@@ -790,16 +798,16 @@ async function loadInventoryRows(table,fields){
   }
 }
 async function loadProducts(){
-  products=await loadInventoryRows('products','id,name,barcode,unit,category,active,unit_price,min_stock');
+  products=await loadInventoryRows('products','id,name,barcode,unit,category,active,unit_price,min_stock,package_type,package_size');
 }
 async function loadStock(){
   stock=await loadInventoryRows('stock','id,warehouse_id,product_id,quantity,updated_at');
 }
 async function loadIssues(){
-  issues=await api('stock_issues?select=id,warehouse_id,product_id,quantity,received_by_name,department_name,reason,note,created_at,unit_price_snapshot&order=created_at.desc&limit=500');
+  issues=await api('stock_issues?select=id,warehouse_id,product_id,quantity,received_by_name,department_name,reason,note,created_at,unit_price_snapshot,unit_snapshot,unit_price_exact&order=created_at.desc&limit=500');
 }
 async function loadReceipts(){
-  receipts=await api('stock_receipts?select=id,warehouse_id,product_id,quantity,note,created_at,unit_price_snapshot&order=created_at.desc&limit=500');
+  receipts=await api('stock_receipts?select=id,warehouse_id,product_id,quantity,note,created_at,unit_price_snapshot,unit_snapshot&order=created_at.desc&limit=500');
 }
 
 async function loadMovements(){
@@ -830,7 +838,7 @@ function movementReceiver(x){
   return x.received_by_name ?? x.receiver ?? x.received_by ?? x.department ?? x.reason ?? x.note ?? '';
 }
 function movementPrice(x,p){
-  const direct=Number(x.unit_price_snapshot ?? x.unit_price ?? x.price ?? 0);
+  const direct=Number(x.unit_price_exact ?? x.unit_price_snapshot ?? x.unit_price ?? x.price ?? 0);
   if(direct>0) return direct;
 
   // إذا كانت حركة الصرف مسجلة بسعر 0، استخدم سعر الصنف الحالي.
@@ -951,9 +959,17 @@ function renderDashboard(){
   }
   renderMoves($('dashboardMoves'),8);
 }
+function packageBalance(p,quantity){
+  const size=Number(p.package_size);
+  if(!p.package_type||!Number.isFinite(size)||size<=0||quantity<size)return '';
+  const packages=Math.floor(quantity/size);
+  const remainder=Number((quantity-packages*size).toPrecision(12));
+  const text=num(packages)+' '+p.package_type+(remainder?' + '+num(remainder)+' '+p.unit:'');
+  return '<small class="muted">'+esc(text)+'</small>';
+}
 function productCard(p,s){
   const q=Number(s?.quantity||0),min=Number(p.min_stock||0),low=q<=min;
-  return `<div class="product ${low?'low':'ok'}"><div><div class="name">${esc(p.name)}${p.active?'':' <small class="muted">· معطّل</small>'}</div><div class="meta">${esc(p.barcode||'بدون باركود')} · ${esc(p.unit||'وحدة')} · ${money(p.unit_price)}</div></div><div class="qty"><strong>${num(q)}</strong><small>${esc(p.unit||'وحدة')}</small></div></div>`;
+  return `<div class="product ${low?'low':'ok'}"><div><div class="name">${esc(p.name)}${p.active?'':' <small class="muted">· معطّل</small>'}</div><div class="meta">${esc(p.barcode||'بدون باركود')} · ${esc(p.unit||'وحدة')} · ${money(p.unit_price)}</div></div><div class="qty"><strong>${num(q)}</strong><small>${esc(p.unit||'وحدة')}</small>${packageBalance(p,q)}</div></div>`;
 }
 function renderInventory(){
   const q=($('inventorySearch')?.value||'').trim().toLowerCase();
@@ -965,7 +981,7 @@ function renderInventory(){
     return `<div class="inventory-card ${low?'low':'ok'}">
       <div class="product" style="border:0;padding:0;background:transparent">
         <div><div class="name">${esc(p.name)}${p.active?'':' <small class="muted">· معطّل</small>'}</div><div class="meta">${esc(p.barcode||'بدون باركود')} · ${esc(p.unit||'وحدة')} · ${money(p.unit_price)}</div></div>
-        <div class="qty"><strong>${num(qv)}</strong><small>${esc(p.unit||'وحدة')}</small></div>
+        <div class="qty"><strong>${num(qv)}</strong><small>${esc(p.unit||'وحدة')}</small>${packageBalance(p,qv)}</div>
       </div>
       ${p.active&&roleAllowed('edit')?`<div class="product-actions">
         <button class="edit-btn" onclick="openEditProduct('${p.id}')"><svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg#edit"></use></svg> تعديل</button>
@@ -992,13 +1008,60 @@ function openEditProduct(id){
  const p=productById(id);if(!p)return;
  $('editProductId').value=p.id;
  $('editProductName').value=p.name||'';$('editProductBarcode').value=p.barcode||'';
- $('editProductUnit').value=p.unit||'حبة';$('editProductCategory').value=p.category||'';
+ $('editProductUnit').value=p.unit||'حبة';$('editProductUnit').disabled=!!p.package_type;
+ $('editProductCategory').value=p.category||'';
+ const packageType=packageTypeForUnit(p.unit,true);
+ $('editPackageCard').classList.toggle('hidden',!packageType);
+ $('editPackageLabel').textContent=packageSizeCaption(packageType);
+ $('editPackageSize').value=p.package_size??'';
+ $('editPackageSize').step=packageType==='كرتون'?'1':'any';
+ $('editPackageStatus').textContent='';
  $('editProductPrice').value=Number(p.unit_price||0);$('editProductMin').value=Number(p.min_stock||0);
  $('editProductAddQty').value='';$('editProductCurrentQty').value=Number(warehouseStock(p.id)?.quantity||0);
  $('editProductWarehouseLabel').textContent=selectedWarehouse?.name||'لم يُحدد المخزن';
  $('editProductStatus').textContent='';
  try{const pending=JSON.parse(localStorage.getItem(pendingEditKey(id))||'null');if(pending)restorePendingEdit(pending);}catch{$('editProductStatus').textContent='تعذر قراءة الإضافة المعلقة. راجع سجل الاستلام قبل إدخال كمية أخرى.';}
  updateEditQtyPreview();$('editProductModal').classList.add('show');
+}
+function packageTypeForUnit(unit,includeContainers=false){
+  if(unit==='حبة'||(includeContainers&&unit==='كرتون'))return 'كرتون';
+  if(unit==='كيلو'||(includeContainers&&unit==='كيس'))return 'كيس';
+  return '';
+}
+function packageSizeCaption(type){
+  return type==='كرتون'?'عدد القطع داخل الكرتون':'وزن الكيس بالكيلو';
+}
+async function configureProductPackage(){
+ const item=productById($('editProductId').value),actor=currentUser?.id;
+ if(editSaving||currentRole!=='admin'||!item)return;
+ const type=packageTypeForUnit(item.unit,true);
+ const size=Number($('editPackageSize').value);
+ const status=$('editPackageStatus'),button=$('editPackageButton');
+ if(!type||!Number.isFinite(size)||size<=0||size>1000000||(type==='كرتون'&&!Number.isInteger(size))){
+  status.textContent='أدخل حجم العبوة بشكل صحيح.';return;
+ }
+ if(localStorage.getItem(pendingEditKey(item.id))){status.textContent='أكمل حفظ تعديل الصنف المعلّق أولًا.';return;}
+ const args={p_product_id:item.id,p_package_type:type,p_package_size:size};
+ const send=payload=>api('rpc/configure_product_package_v1',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+ editSaving=true;button.disabled=true;status.textContent='';
+ try{
+  const preview=await send(args);
+  if(currentUser?.id!==actor)return;
+  const lines=preview.balances.map(x=>x.warehouse+' — '+num(x.before)+' '+preview.old_unit+' ← '+num(x.after)+' '+preview.new_unit);
+  const summary=['اعتماد إعداد العبوة لصنف «'+item.name+'»؟',
+   'كل '+type+' يحتوي '+num(size)+' '+preview.new_unit,
+   ...lines,'سعر '+preview.new_unit+' بعد الاعتماد: '+money(preview.new_price)].join('\n');
+  if(!confirm(summary))return;
+  const result=await send({...args,p_token:preview.token});
+  if(!result?.success)throw Error('لم يصل تأكيد الإعداد. أعد المعاينة.');
+  $('editProductModal').classList.remove('show');
+  toast('تم اعتماد إعداد العبوة للصنف');
+  await loadAll();
+ }catch(error){
+  let detail;
+  try{detail=JSON.parse(error.message).message;}catch{}
+  if(currentUser?.id===actor)status.textContent=detail||error.message;
+ }finally{editSaving=false;button.disabled=false;}
 }
 function closeEditProduct(){if(!editSaving)$('editProductModal').classList.remove('show');}
 async function saveEditProduct(){
@@ -1053,7 +1116,7 @@ async function openMovementEdit(table,id){
  const data=await api('rpc/correct_movement_v1',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({p_action:'get',p_table:table,p_id:id})});
  movementEdit={...data,table,id};
  $('movementEditTitle').textContent=(table==='stock_receipts'?'تصحيح استلام: ':'تصحيح صرف: ')+(data.product?.name||'الصنف');
- $('movementEditOld').textContent=num(data.record.quantity)+' '+(data.product?.unit||'');
+ $('movementEditOld').textContent=num(data.record.quantity)+' '+(data.record.unit_snapshot||data.product?.unit||'');
  $('movementEditStock').textContent=num(data.stock)+' '+(data.product?.unit||'');
  $('movementEditQuantity').value=data.record.quantity;$('movementEditReason').value='';$('movementEditStatus').textContent='';
  const pending=JSON.parse(localStorage.getItem(movementEditKey())||'null');if(pending){$('movementEditQuantity').value=pending.p_quantity;$('movementEditReason').value=pending.p_reason;}
@@ -1062,7 +1125,7 @@ async function openMovementEdit(table,id){
  }catch(e){alert('تعذر فتح العملية: '+e.message);}
 }
 const movementEditKey=()=> 'sumer_movement_edit_'+currentUser.id+'_'+movementEdit.table+'_'+movementEdit.id;
-function updateMovementEditPreview(){if(!movementEdit)return;const n=Number($('movementEditQuantity').value),old=Number(movementEdit.record.quantity),delta=(n-old)*(movementEdit.table==='stock_receipts'?1:-1);$('movementEditPreview').textContent=Number.isFinite(n)&&n>=0?'الرصيد المتوقع بعد التصحيح: '+num(Number(movementEdit.stock)+delta)+' '+(movementEdit.product?.unit||''):'';}
+function updateMovementEditPreview(){if(!movementEdit)return;const n=Number($('movementEditQuantity').value),old=Number(movementEdit.record.quantity),delta=(n-old)*Number(movementEdit.stock_factor??1)*(movementEdit.table==='stock_receipts'?1:-1);$('movementEditPreview').textContent=Number.isFinite(n)&&n>=0?'الرصيد المتوقع بعد التصحيح: '+num(Number(movementEdit.stock)+delta)+' '+(movementEdit.product?.unit||''):'';}
 function closeMovementEdit(){if(!movementEditBusy)$('movementEditModal').classList.remove('show');}
 async function saveMovementEdit(){
  if(!movementEdit||movementEditBusy||currentRole!=='admin')return;
@@ -1095,7 +1158,7 @@ function renderMoves(el,limit=50){
     const title=issue?'خروج من المخزن':'دخول بضاعة';
     const extra=[movementReceiver(x),x.department_name?'القسم: '+x.department_name:''].filter(Boolean).join(' · ');
     const q=Math.abs(movementQty(x));
-    return `<div class="notice"><div class="notice-row"><div class="ni">${appIcon(issue?'outbound':'inbound')}</div><div><b class="${issue?'red':'green'}">${title}: ${esc(p?.name||x.product_name||x.name||'صنف')}</b><small>${issue?'−':'+'}${num(q)} ${esc(p?.unit||x.unit||'وحدة')} · ${movementDate(x).toLocaleString('ar-IQ')} ${extra?'· '+esc(extra):''}</small>${currentRole==='admin'?'<button class="secondary" style="font-size:12px;padding:8px;margin-top:8px" onclick="openMovementEdit(\''+(issue?'stock_issues':'stock_receipts')+'\',\''+esc(x.id)+'\')">تعديل الكمية</button>':''}</div></div></div>`;
+    return `<div class="notice"><div class="notice-row"><div class="ni">${appIcon(issue?'outbound':'inbound')}</div><div><b class="${issue?'red':'green'}">${title}: ${esc(p?.name||x.product_name||x.name||'صنف')}</b><small>${issue?'−':'+'}${num(q)} ${esc(x.unit_snapshot||p?.unit||x.unit||'وحدة')} · ${movementDate(x).toLocaleString('ar-IQ')} ${extra?'· '+esc(extra):''}</small>${currentRole==='admin'?'<button class="secondary" style="font-size:12px;padding:8px;margin-top:8px" onclick="openMovementEdit(\''+(issue?'stock_issues':'stock_receipts')+'\',\''+esc(x.id)+'\')">تعديل الكمية</button>':''}</div></div></div>`;
   }).join('');
 }
 
@@ -1230,7 +1293,7 @@ async function lookupBarcode(code,isCurrent=()=>true){
   const current=()=>request===barcodeLookup&&isCurrent();
   $('scanError').textContent='جاري البحث عن الباركود…';
   try{
-    const find=barcode=>api('products?select=id,name,barcode,unit,active,unit_price,min_stock&barcode=eq.'+encodeURIComponent(barcode)+'&limit=1');
+    const find=barcode=>api('products?select=id,name,barcode,unit,active,unit_price,min_stock,package_type,package_size&barcode=eq.'+encodeURIComponent(barcode)+'&limit=1');
     let [found]=await find(code);
     if(!current())return false;
     // Readers can represent UPC-A as the same EAN-13 value with a leading zero.
@@ -1388,7 +1451,7 @@ async function confirmIssue(resume=false){
     id:crypto.randomUUID(),
     item:{name:product.name,unit:product.unit},
     payload:{
-     p_warehouse_id:stockRow.warehouse_id,p_product_id:product.id,p_quantity:Number(qty),
+     p_warehouse_id:stockRow.warehouse_id,p_product_id:product.id,p_quantity:Number(qty),p_unit:product.unit,
      p_recipient_id:recipient.id,p_department_id:department,p_reason:$('reason').value||null,
      p_note:$('notes').value.trim()||null
     }
@@ -1404,7 +1467,7 @@ async function confirmIssue(resume=false){
    if(localStorage.getItem(key)===savedRequest)localStorage.removeItem(key);
   };
   const payload=request.payload;
-  const endpoint=payload.p_recipient_id?'issue_to_recipient':'issue_stock_to_department_v1';
+  const endpoint=payload.p_unit?'issue_to_recipient_v2':payload.p_recipient_id?'issue_to_recipient':'issue_stock_to_department_v1';
   let result;
   try{
    result=await api('rpc/'+endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({p_request_id:request.id,...payload})});
@@ -1423,10 +1486,10 @@ async function confirmIssue(resume=false){
   clearSavedRequest();
   if(currentUser?.id!==actor)return;
   let recorded;
-  if(resume||result.replayed){
+  if(resume||result.replayed||product?.package_type){
    // The RPC confirms the issue. Reading its saved details is optional.
    try{
-    const fields='quantity,created_at,unit_price_snapshot,received_by_name,department_name,product:products(name,unit)';
+    const fields='quantity,created_at,unit_snapshot,unit_price_exact,unit_price_snapshot,received_by_name,department_name,product:products(name,unit)';
     const rows=await api('stock_issues?select='+fields+'&id=eq.'+encodeURIComponent(request.id)+'&limit=1');
     recorded=rows[0];
    }catch(error){console.warn('Could not load confirmed stock issue details',error);}
@@ -1435,8 +1498,9 @@ async function confirmIssue(resume=false){
   stopScanner();
   const item=recorded?.product||request.item||productById(payload.p_product_id);
   const quantity=recorded?.quantity??payload.p_quantity;
-  const price=recorded?.unit_price_snapshot??unitPrice;
-  const unit=item?.unit?' '+item.unit:'';
+  const price=recorded?.unit_price_exact??recorded?.unit_price_snapshot??unitPrice;
+  const unitName=recorded?.unit_snapshot||item?.unit;
+  const unit=unitName?' '+unitName:'';
   $('scanView').classList.add('hidden');$('itemView').classList.add('hidden');$('successView').classList.remove('hidden');
   $('scanError').textContent='';
   $('doneName').textContent=item?.name||'—';
@@ -1597,7 +1661,7 @@ async function saveIssueBatch(resume=false){
    request={kind:'batch',id:crypto.randomUUID(),draft:lines,payload:{
     p_warehouse_id:issueBatch.warehouseId,p_department_id:department,p_recipient_id:recipient.id,
     p_reason:$('reason').value||null,p_note:note||null,
-    p_items:lines.map(x=>({product_id:x.id,quantity:x.quantity}))
+    p_items:lines.map(x=>({product_id:x.id,quantity:x.quantity,unit:x.unit}))
    }};
    serialized=JSON.stringify(request);
    localStorage.setItem(key,serialized);
@@ -1697,22 +1761,63 @@ function previewReceiveBarcode(){
   if(code)renderBarcodeInto('receiveBarcodePreview',code);else $('receiveBarcodePreview').innerHTML='<div class="muted">سيتم توليد باركود تلقائياً عند الحفظ</div>';
 }
 function generateReceiveBarcode(){
-  receiptMatchedBarcode=null;receiptLookupSequence++;
+  clearReceiptMatch();
   const code=generateEAN13();$('receiveBarcode').value=code;renderBarcodeInto('receiveBarcodePreview',code);toast('تم توليد باركود جديد');
 }
-let receiptMatchedBarcode=null,receiptLookupSequence=0;
+let receiptMatchedBarcode=null,receiptProduct=null,receiptLookupSequence=0;
+function clearReceiptMatch(){
+  receiptMatchedBarcode=null;
+  receiptProduct=null;
+  receiptLookupSequence++;
+  $('receiveMode').value='base';
+  $('receiveSize').value='';
+  updateReceiptPackaging();
+}
+function updateReceiptPackaging(useDefaultPrice=false){
+  const unit=$('receiveUnit').value;
+  const type=receiptProduct?.package_type||(!receiptProduct?packageTypeForUnit(unit):'');
+  const mode=$('receiveMode');
+  if(!type)mode.value='base';
+  const packaged=mode.value==='package';
+  const sizeInput=$('receiveSize');
+  if(receiptProduct?.package_size)sizeInput.value=receiptProduct.package_size;
+  const size=Number(sizeInput.value);
+  const quantity=Number($('receiveQty').value);
+  const price=$('receivePrice');
+  if(useDefaultPrice&&receiptProduct)price.value=Number(receiptProduct.unit_price)*(packaged?size:1);
+  $('receiveUnit').disabled=!!receiptProduct;
+  $('receiveModeField').classList.toggle('hidden',!type);
+  mode.querySelector('option[value="package"]').textContent=type?'بال'+type:'بالعبوة';
+  $('receiveSizeField').classList.toggle('hidden',!packaged);
+  $('receiveSizeLabel').textContent=packageSizeCaption(type);
+  sizeInput.readOnly=!!receiptProduct;
+  sizeInput.step=type==='كرتون'?'1':'any';
+  const countOnly=packaged||issueUsesWholeUnits({unit});
+  $('receiveQty').step=countOnly?'1':'any';
+  $('receiveQty').inputMode=countOnly?'numeric':'decimal';
+  $('receiveQtyLabel').textContent=packaged?'عدد '+(type==='كرتون'?'الكراتين':'الأكياس')+' *':'الكمية الواردة ('+unit+') *';
+  $('receivePriceLabel').textContent='سعر '+(packaged?'ال'+type:unit)+' بالدينار العراقي *';
+  $('receiveMinLabel').textContent='الحد الأدنى للمخزون ('+unit+')';
+  const preview=$('receivePackagePreview');
+  preview.classList.toggle('hidden',!(packaged&&size>0));
+  const convertedQty=quantity>0?'يضاف '+num(quantity*size)+' '+unit+' إلى الرصيد. ':'';
+  preview.textContent=packaged&&size>0?convertedQty+(price.value!==''?'سعر '+unit+' '+money(Number(price.value)/size)+'.':''):'';
+  return packaged?{type,size}:null;
+}
 async function lookupReceiptBarcode(){
   const code=$('receiveBarcode').value.trim().replace(/\D/g,'');
   if(!code||receiptMatchedBarcode===code)return;
   const sequence=++receiptLookupSequence;
-  const rows=await api('products?select=id,name,barcode,unit,category,min_stock,unit_price,active&barcode=eq.'+encodeURIComponent(code)+'&limit=1');
+  const rows=await api('products?select=id,name,barcode,unit,category,min_stock,unit_price,active,package_type,package_size&barcode=eq.'+encodeURIComponent(code)+'&limit=1');
   if(sequence!==receiptLookupSequence||$('receiveBarcode').value.trim().replace(/\D/g,'')!==code)return;
   if(rows.length){
     const p=rows[0];if(p.active===false)throw Error('الصنف معطل. فعّله من إدارة الأصناف قبل الاستلام.');
+    receiptProduct=p;receiptMatchedBarcode=code;
     $('receiveName').value=p.name;$('receiveUnit').value=p.unit;$('receiveCategory').value=p.category||'';
-    $('receivePrice').value=p.unit_price;$('receiveMin').value=p.min_stock;
+    $('receiveMin').value=p.min_stock;
+    $('receiveMode').value=p.package_type?'package':'base';
+    updateReceiptPackaging(true);
     $('receiveStatus').textContent='صنف موجود: '+p.name+' — ستُضاف الكمية إلى رصيده الحالي.';
-    receiptMatchedBarcode=code;
   }
 }
 
@@ -1727,6 +1832,11 @@ function restorePendingReceipt(){
       receiveCategory:p.p_category,receiveQty:p.p_quantity,receivePrice:p.p_price,
       receiveMin:p.p_min_stock,receiveNote:p.p_note};
     Object.entries(fields).forEach(([id,v])=>$(id).value=v??'');
+    receiptProduct=null;
+    receiptMatchedBarcode=null;
+    $('receiveMode').value=p.p_package_type?'package':'base';
+    $('receiveSize').value=p.p_package_size??'';
+    updateReceiptPackaging();
     previewReceiveBarcode();
     $('receiveStatus').textContent='توجد عملية لم يتأكد حفظها. اضغط الحفظ لاستكمالها دون تكرار الكمية.';
   }catch(e){$('receiveStatus').textContent='تعذر قراءة العملية المعلقة. لا تعِد إدخالها قبل مراجعة سجل الاستلام.';}
@@ -1734,8 +1844,13 @@ function restorePendingReceipt(){
 async function saveReceipt(){
   if(receiptSaving)return;
   if(!roleAllowed('receive')){toast('ليس لديك صلاحية الاستلام');return;}
-  try{if(!localStorage.getItem(pendingReceiptKey()))await lookupReceiptBarcode();}catch(e){$('receiveStatus').textContent=e.message;return;}
+  let hasPending;
+  try{
+    hasPending=!!localStorage.getItem(pendingReceiptKey());
+    if(!hasPending)await lookupReceiptBarcode();
+  }catch(e){$('receiveStatus').textContent=e.message;return;}
   if(receiptSaving)return;
+  const pack=updateReceiptPackaging();
   const name=$('receiveName').value.trim();
   let barcode=$('receiveBarcode').value.trim().replace(/\D/g,'');
   const unit=$('receiveUnit').value,category=$('receiveCategory').value.trim()||null;
@@ -1743,6 +1858,12 @@ async function saveReceipt(){
   const minStock=Number($('receiveMin').value||0),note=$('receiveNote').value.trim()||null;
   if(!name||![quantity,price,minStock].every(Number.isFinite)||quantity<=0||price<0||minStock<0){
     $('receiveStatus').textContent='أكمل الاسم وأدخل كمية موجبة وسعرًا وحد تنبيه غير سالبين.';return;
+  }
+  if(!hasPending&&(pack||(receiptProduct?.package_type&&issueUsesWholeUnits({unit})))&&!Number.isInteger(quantity)){
+    $('receiveStatus').textContent='أدخل عددًا صحيحًا للكمية.';return;
+  }
+  if(pack&&(!pack.type||!Number.isFinite(pack.size)||pack.size<=0||pack.size>1000000||(pack.type==='كرتون'&&!Number.isInteger(pack.size)))){
+    $('receiveStatus').textContent='أدخل حجم العبوة بشكل صحيح.';return;
   }
   if(!barcode)barcode=generateEAN13();
   if(!/^[0-9]{8,14}$/.test(barcode)){$('receiveStatus').textContent='الباركود يجب أن يكون من 8 إلى 14 رقم.';return;}
@@ -1756,7 +1877,8 @@ async function saveReceipt(){
     const pending=JSON.parse(localStorage.getItem(pendingReceiptKey())||'null');
     const payload={p_warehouse_id:pending?.payload.p_warehouse_id||selectedWarehouse.id,
       p_name:name,p_barcode:barcode,p_unit:unit,p_category:category,p_quantity:quantity,
-      p_price:price,p_min_stock:minStock,p_note:note};
+      p_price:price,p_min_stock:minStock,p_note:note,
+      ...(pack?{p_package_type:pack.type,p_package_size:pack.size}:{})};
     if(pending&&JSON.stringify(pending.payload)!==JSON.stringify(payload)){
       restorePendingReceipt();return;
     }
@@ -1764,7 +1886,8 @@ async function saveReceipt(){
     // Persist before sending: a retry after a lost response uses the same request ID.
     localStorage.setItem(pendingReceiptKey(),JSON.stringify(request));
     $('receiveStatus').textContent='جاري حفظ الاستلام…';
-    const result=await api('rpc/receive_inventory_v1',{method:'POST',
+    const endpoint=request.payload.p_package_type?'receive_by_package_v1':'receive_inventory_v1';
+    const result=await api('rpc/'+endpoint,{method:'POST',
       headers:{'Content-Type':'application/json'},
       body:JSON.stringify({p_request_id:request.id,...request.payload})});
     if(!result?.success)throw new Error('لم يصل تأكيد الحفظ. أعد المحاولة بنفس العملية.');
@@ -1773,7 +1896,8 @@ async function saveReceipt(){
     $('receiveSuccess').classList.remove('hidden');
     document.querySelector('#receive>.card').classList.add('hidden');
     $('receivedSummary').textContent=(result.product_name||name)+' — '+barcode;
-    $('receivedQty').textContent=num(quantity)+' '+(result.unit||unit);
+    $('receivedQty').textContent=pack?num(quantity)+' '+pack.type+' = '+num(result.base_quantity??quantity*pack.size)+' '+unit:num(quantity)+' '+(result.unit||unit);
+    $('receivedPriceLabel').textContent=pack?'سعر '+pack.type:'سعر الوحدة';
     $('receivedPrice').textContent=money(price);$('receivedTotal').textContent=money(quantity*price);
     $('receiveStatus').textContent='';
     renderBarcodeInto('receivedBarcodePreview',barcode);
@@ -1781,10 +1905,11 @@ async function saveReceipt(){
     toast(result.replayed?'تم تأكيد العملية السابقة دون تكرار الكمية':'تم حفظ دخول البضاعة والكمية');
     await loadAll();
   }catch(e){
-    let code;try{code=JSON.parse(e.message).code}catch{}
-    if(['22023','42501','23503','23502','23505','23514','P0001'].includes(code)){
+    let code,detail;try{const response=JSON.parse(e.message);code=response.code;detail=response.message;}catch{}
+    if(['22023','42501','23503','23502','23505','23514','P0001','40001'].includes(code)){
       localStorage.removeItem(pendingReceiptKey());
-      $('receiveStatus').textContent=code==='23505'?'الاسم أو الباركود موجود مسبقًا. أدخل الباركود القديم لإضافة الكمية إلى الصنف الموجود.':'لم يتم الحفظ: '+e.message;
+      receiptMatchedBarcode=null;
+      $('receiveStatus').textContent=code==='23505'?'الاسم أو الباركود موجود مسبقًا. أدخل الباركود القديم لإضافة الكمية إلى الصنف الموجود.':'لم يتم الحفظ: '+(detail||e.message);
     }else{
       $('receiveStatus').textContent=saved?'تم حفظ الاستلام، لكن تعذر تحديث العرض. أعد فتح التطبيق.':
         'لم يتأكد الحفظ. أعد المحاولة بنفس البيانات؛ لن تتكرر الكمية. '+String(e.message||e);
@@ -1829,9 +1954,9 @@ function downloadReceivedBarcode(){
   const data=new XMLSerializer().serializeToString(svg);const blob=new Blob([data],{type:'image/svg+xml;charset=utf-8'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='barcode-'+$('receiveBarcode').value+'.svg';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 function resetReceive(clear=true){
-  if(clear){receiptMatchedBarcode=null;receiptLookupSequence++;}
+  if(clear){clearReceiptMatch();}
   $('receiveSuccess').classList.add('hidden');document.querySelector('#receive>.card').classList.remove('hidden');$('receiveStatus').textContent='';
-  if(clear){['receiveName','receiveBarcode','receiveCategory','receiveQty','receivePrice','receiveNote'].forEach(id=>$(id).value='');$('receiveMin').value='0';$('receiveUnit').value='حبة';previewReceiveBarcode()}
+  if(clear){['receiveName','receiveBarcode','receiveCategory','receiveQty','receivePrice','receiveNote'].forEach(id=>$(id).value='');$('receiveMin').value='0';$('receiveUnit').value='حبة';updateReceiptPackaging();previewReceiveBarcode()}
 }
 
 function pad2(n){return String(n).padStart(2,'0')}
@@ -1878,7 +2003,7 @@ function getReportRange(period){
 let reportRequestId=0;
 async function fetchReportRows(table,from,to,snapshot,isCurrent){
   const rows=[];let cursor=null;
-  const fields='id,warehouse_id,product_id,quantity,note,created_at,unit_price_snapshot,product:products(id,name,unit,unit_price)'+(table==='stock_issues'?',received_by_name,recipient_id,department_name,reason':'');
+  const fields='id,warehouse_id,product_id,quantity,note,created_at,unit_snapshot,unit_price_snapshot,product:products(id,name,unit,unit_price)'+(table==='stock_issues'?',received_by_name,recipient_id,department_name,reason,unit_price_exact':'');
   while(isCurrent()){
     const params=new URLSearchParams({select:fields,order:'created_at.asc,id.asc',limit:'200'});
     params.append('created_at','gte.'+from.toISOString());
@@ -1907,10 +2032,10 @@ function reportMeasure(rows){
   let value=0;
   for(const row of rows){
     const product=row.product||productById(row.product_id);
-    const unit=String(product?.unit||'وحدة').trim()||'وحدة';
+    const unit=String(row.unit_snapshot||product?.unit||'وحدة').trim()||'وحدة';
     const quantity=Number(row.quantity||0);
     units.set(unit,(units.get(unit)||0)+quantity);
-    value+=quantity*Number(row.unit_price_snapshot??product?.unit_price??0);
+    value+=quantity*Number(row.unit_price_exact??row.unit_price_snapshot??product?.unit_price??0);
   }
   return {units,value};
 }
@@ -1926,7 +2051,7 @@ function summarizeDepartments(issues){
  let total=0;
  for(const issue of issues){
   const p=issue.product||productById(issue.product_id);
-  const value=Number(issue.quantity||0)*Number(issue.unit_price_snapshot??p?.unit_price??0);
+  const value=Number(issue.quantity||0)*Number(issue.unit_price_exact??issue.unit_price_snapshot??p?.unit_price??0);
   const name=String(issue.department_name||'').trim();
   let group;
   if(name){group=groups.get(name);if(!group){group={name,count:0,value:0,products:new Set(),recipients:new Map()};groups.set(name,group);}}
@@ -1938,8 +2063,9 @@ function summarizeDepartments(issues){
     recipient.name=receiver;
     recipient.lastIssuedAt=issue.created_at;
   }
-  const itemKey=String(issue.product_id||p?.name||'unknown')+'|'+String(p?.unit||'وحدة');
-  const item=recipient.products.get(itemKey)||{name:p?.name||'صنف غير معروف',unit:p?.unit||'وحدة',quantity:0,value:0};
+  const unit=issue.unit_snapshot||p?.unit||'وحدة';
+  const itemKey=String(issue.product_id||p?.name||'unknown')+'|'+unit;
+  const item=recipient.products.get(itemKey)||{name:p?.name||'صنف غير معروف',unit,quantity:0,value:0};
   item.quantity+=Number(issue.quantity||0);item.value+=value;recipient.products.set(itemKey,item);
   recipient.count++;recipient.value+=value;group.recipients.set(recipientKey,recipient);
   group.count++;group.value+=value;group.products.add(issue.product_id);total+=value;
@@ -2097,10 +2223,11 @@ async function loadSelectedReport(){
     const issueMap=new Map();
     periodIssues.forEach(x=>{
       const p=x.product||productById(x.product_id);
-      const key=x.product_id||p?.id||p?.name||'unknown';
-      const row=issueMap.get(key)||{name:p?.name||'صنف',qty:0,value:0,unit:p?.unit||'وحدة'};
+      const unit=x.unit_snapshot||p?.unit||'وحدة';
+      const key=(x.product_id||p?.id||p?.name||'unknown')+'|'+unit;
+      const row=issueMap.get(key)||{name:p?.name||'صنف',qty:0,value:0,unit};
       row.qty+=Number(x.quantity||0);
-      row.value+=Number(x.quantity||0)*Number(x.unit_price_snapshot??p?.unit_price??0);
+      row.value+=Number(x.quantity||0)*Number(x.unit_price_exact??x.unit_price_snapshot??p?.unit_price??0);
       issueMap.set(key,row);
     });
     const topIssues=[...issueMap.values()].sort((a,b)=>b.value-a.value).slice(0,5);
@@ -2112,8 +2239,9 @@ async function loadSelectedReport(){
     const receiveMap=new Map();
     periodReceipts.forEach(x=>{
       const p=x.product||productById(x.product_id);
-      const key=x.product_id||p?.id||p?.name||'unknown';
-      const row=receiveMap.get(key)||{name:p?.name||'صنف',qty:0,value:0,unit:p?.unit||'وحدة'};
+      const unit=x.unit_snapshot||p?.unit||'وحدة';
+      const key=(x.product_id||p?.id||p?.name||'unknown')+'|'+unit;
+      const row=receiveMap.get(key)||{name:p?.name||'صنف',qty:0,value:0,unit};
       const price=Number(x.unit_price_snapshot??x.unit_price??p?.unit_price??0);
       row.qty+=Number(x.quantity||0);
       row.value+=Number(x.quantity||0)*price;
@@ -2135,8 +2263,8 @@ async function loadSelectedReport(){
       .sort((a,b)=>new Date(b.created_at)-new Date(a.created_at))
       .map(x=>{
         const p=x.product||productById(x.product_id);
-        const value=Number(x.quantity||0)*Number(x.unit_price_snapshot??p?.unit_price??0);
-        return `<div class="notice"><div class="notice-row"><div class="ni"><svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg#outbound"></use></svg></div><div><b class="red">${esc(p?.name||'صنف')}</b><small>الكمية: ${num(x.quantity)} ${esc(p?.unit||'وحدة')} · المبلغ: ${money(value)} · ${new Date(x.created_at).toLocaleString('ar-IQ',{timeZone:'Asia/Baghdad'})} · ${esc(x.received_by_name||'')} · ${esc(x.department_name||'قسم غير محدد')}</small></div></div></div>`;
+        const value=Number(x.quantity||0)*Number(x.unit_price_exact??x.unit_price_snapshot??p?.unit_price??0);
+        return `<div class="notice"><div class="notice-row"><div class="ni"><svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg#outbound"></use></svg></div><div><b class="red">${esc(p?.name||'صنف')}</b><small>الكمية: ${num(x.quantity)} ${esc(x.unit_snapshot||p?.unit||'وحدة')} · المبلغ: ${money(value)} · ${new Date(x.created_at).toLocaleString('ar-IQ',{timeZone:'Asia/Baghdad'})} · ${esc(x.received_by_name||'')} · ${esc(x.department_name||'قسم غير محدد')}</small></div></div></div>`;
       }).join('');
   }catch(e){
     if(!isCurrent())return;

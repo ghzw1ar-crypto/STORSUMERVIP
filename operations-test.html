@@ -183,6 +183,7 @@ function render(records,append){
    ' · سعر الوحدة: '+esc(x.unit_price_snapshot??'—')+' د.ع<br>الباركود: '+esc(x.product?.barcode||'—')+
    '<br>المستلم: '+esc(x.received_by_name||'—')+' · القسم: '+esc(x.department_name||'—')+
    '<br>السبب: '+esc(x.reason||'—')+' · ملاحظة: '+esc(note||'—')+
+   (x.package_receipt?'<br>إدخال الاستلام الأصلي: '+esc(x.package_receipt.quantity)+' '+esc(x.package_receipt.type)+' · سعر العبوة '+esc(x.package_receipt.price)+' د.ع':'')+
    '<br>الوقت: '+esc(iraqTime(x.created_at))+'</div>'+batchButton+editButton+'</article>';
  }).join('');
  if(append)$('list').insertAdjacentHTML('beforeend',html);
@@ -192,7 +193,7 @@ function render(records,append){
 const correction=body=>request('rpc/correct_movement_v1',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
 function updatePreview(){
  const n=$('editQuantity').valueAsNumber;
- const delta=(n-Number(edit.data.record.quantity))*(edit.table==='stock_receipts'?1:-1);
+ const delta=(n-Number(edit.data.record.quantity))*Number(edit.data.stock_factor??1)*(edit.table==='stock_receipts'?1:-1);
  $('editPreview').textContent=edit.data.stock!==null&&Number.isFinite(n)?'الرصيد المتوقع بعد التصحيح: '+(Number(edit.data.stock)+delta):'';
 }
 async function openEdit(table,id){
@@ -205,7 +206,7 @@ async function openEdit(table,id){
   const pending=JSON.parse(localStorage.getItem(key)||'null');
   edit={table,id,data,key};
   $('editTitle').textContent=(table==='stock_issues'?'تصحيح صرف: ':'تصحيح استلام: ')+(data.product?.name||'الصنف');
-  $('editStock').textContent='الكمية المسجلة: '+data.record.quantity+' · الرصيد الحالي: '+(data.stock??'—');
+  $('editStock').textContent='الكمية المسجلة: '+data.record.quantity+' '+(data.record.unit_snapshot||data.product?.unit||'')+' · الرصيد الحالي: '+(data.stock??'—')+' '+(data.product?.unit||'');
   $('editQuantity').value=pending?.p_quantity??data.record.quantity;
   $('editReason').value=pending?.p_reason??'';
   $('editStatus').textContent=pending?'أعد حفظ التصحيح السابق بنفس البيانات للتحقق من نتيجته.':'';
