@@ -310,11 +310,11 @@ body{min-height:100vh}
   <div class="bar"><button class="back" type="button" onclick="showScreen('dashboard')" aria-label="العودة للرئيسية"><svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg#chevron-right"></use></svg></button><div class="title">صرف من المخزن</div><svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg#outbound"></use></svg></div>
 
   <section id="issueBatchCard" class="card hidden" aria-labelledby="issueBatchHeading">
-    <h2 id="issueBatchHeading">سند صرف</h2>
+    <h2 id="issueBatchHeading">سند صرف جماعي</h2><div id="batchRecipientSlot"></div>
     <p id="issueBatchEmpty" class="muted">اختر الأصناف بالباركود أو بالبحث، ثم راجع السند قبل الصرف.</p>
     <div id="issueBatchLines"></div>
-    <div id="issueBatchEstimate" class="row hidden"><span>القيمة التقديرية</span><b id="issueBatchTotal" class="yellow">—</b></div>
-    <button id="reviewIssueBatchBtn" type="button" class="primary hidden" onclick="reviewIssueBatch()">مراجعة السند</button>
+    <div id="issueBatchEstimate" class="row hidden"><span>إجمالي مبلغ الصرف (تقديري)</span><b id="issueBatchTotal" class="yellow">—</b></div>
+    <button id="reviewIssueBatchBtn" type="button" class="primary hidden" onclick="reviewIssueBatch()">مراجعة وتأكيد الصرف</button>
     <button id="continueIssueBatchBtn" type="button" class="secondary hidden" onclick="showIssuePicker()">إضافة صنف آخر</button>
     <button type="button" class="secondary" onclick="cancelIssueBatch()">إلغاء السند</button>
   </section>
@@ -1218,7 +1218,7 @@ function showScreen(id){
     if(active)nav.setAttribute('aria-current','page');
     else nav.removeAttribute('aria-current');
   });
-  if(id==='issue'){if(issueBatch?.actor!==currentUser?.id)resetIssue();loadIssueDepartments().catch(e=>{$('scanError').textContent='تعذر تحميل الأقسام. أعد فتح صفحة الصرف.';});}
+  if(id==='issue'){if(issueBatch?.actor!==currentUser?.id)resetIssue();if(!issueBatch&&currentUser?.id&&!localStorage.getItem(pendingDepartmentIssueKey(currentUser.id)))startIssueBatch();loadIssueDepartments().catch(e=>{$('scanError').textContent='تعذر تحميل الأقسام. أعد فتح صفحة الصرف.';});}
   if(id==='receive'){resetReceive(false);restorePendingReceipt();}
   if(id==='inventory')renderInventory();
   if(id==='report')loadSelectedReport();
@@ -1581,6 +1581,7 @@ function showIssuePicker(){
  if(issueSaving)return;
  stopScanner();
  $('itemView').classList.add('hidden');
+ if(issueBatch)$('batchRecipientSlot').appendChild($('issueRecipientFields'));
  $('scanView').classList.remove('hidden');
  $('scanError').textContent='';
  $('manualBarcode').value='';
@@ -1619,7 +1620,10 @@ function renderIssueBatch(review){
  $('reviewIssueBatchBtn').classList.toggle('hidden',review||!lines.length);
  $('continueIssueBatchBtn').classList.toggle('hidden',!review);
  $('issueBatchTotal').textContent=money(lines.reduce((sum,x)=>sum+x.quantity*x.price,0));
- $('issueBatchLines').innerHTML=lines.map(x=>`<div class="row batch-line"><div><b>${esc(x.name)}</b><div class="muted">${esc(num(x.quantity)+' '+x.unit)}</div></div><div class="batch-line-actions"><button type="button" class="secondary" data-batch-edit="${esc(x.id)}" ${pending?'disabled':''} aria-label="تعديل كمية ${esc(x.name)}">تعديل</button><button type="button" class="secondary" data-batch-remove="${esc(x.id)}" ${pending?'disabled':''} aria-label="حذف ${esc(x.name)} من السند">حذف</button></div></div>`).join('');
+ $('issueBatchLines').innerHTML=lines.map(x=>{
+ const available=Number(warehouseStock(x.id)?.quantity||0);
+ return `<div class="batch-line" style="padding:12px 0;border-bottom:1px solid #7775"><div><b>${esc(x.name)}</b><div class="muted">المتوفر: ${esc(num(available)+' '+x.unit)} · ${esc(money(x.quantity*x.price))}</div></div><div class="qtybox"><button type="button" data-batch-minus="${esc(x.id)}" ${pending?'disabled':''}>−</button><input type="number" min="0" max="${available}" step="any" inputmode="decimal" data-batch-qty="${esc(x.id)}" value="${x.quantity}" ${pending?'disabled':''} aria-label="كمية ${esc(x.name)}"><button type="button" data-batch-plus="${esc(x.id)}" ${pending?'disabled':''}>+</button></div><button type="button" class="secondary" data-batch-remove="${esc(x.id)}" ${pending?'disabled':''}>حذف الصنف</button></div>`;
+ }).join('');
 }
 function editIssueBatchItem(id){
  if(issueSaving||pendingIssueBatch()||!issueBatch?.lines.has(id))return;
@@ -1650,6 +1654,7 @@ function reviewIssueBatch(){
  $('itemView').classList.remove('hidden');
  $('issueSelectedItem').classList.add('hidden');
  $('issueFields').classList.remove('hidden');
+ $('batchRecipientSlot').appendChild($('issueRecipientFields'));
  $('singleIssueActions').classList.add('hidden');
  $('saveIssueBatchBtn').classList.remove('hidden');
  renderIssueBatch(true);
@@ -1757,6 +1762,7 @@ async function saveIssueBatch(resume=false){
 function resetIssue(){
  if(issueSaving)return;
  issueBatch=null;
+ $('issueFields').prepend($('issueRecipientFields'));
  $('issueRecipientFields').disabled=false;
  $('issueDepartment').value='';refreshRecipients();$('notes').value='';
  $('issueBatchCard').classList.add('hidden');
@@ -1769,9 +1775,21 @@ function resetIssue(){
 $('issueBatchLines').addEventListener('click',event=>{
  const button=event.target.closest('button');
  if(button?.dataset.batchEdit)editIssueBatchItem(button.dataset.batchEdit);
+ if(button?.dataset.batchMinus)adjustBatchQuantity(button.dataset.batchMinus,-1);
+ if(button?.dataset.batchPlus)adjustBatchQuantity(button.dataset.batchPlus,1);
  if(button?.dataset.batchRemove)removeIssueBatchItem(button.dataset.batchRemove);
 });
 
+function adjustBatchQuantity(id,delta,absolute=false){
+ if(issueSaving||pendingIssueBatch()||!issueBatch?.lines.has(id))return;
+ const line=issueBatch.lines.get(id),p=productById(id),max=Number(warehouseStock(id)?.quantity||0);
+ const next=absolute?delta:line.quantity+delta;
+ if(!p||!Number.isFinite(next)||next<=0||next>max||(issueUsesWholeUnits(p)&&!Number.isInteger(next))){toast('أدخل كمية صحيحة ضمن الرصيد المتوفر');renderIssueBatch(!$('saveIssueBatchBtn').classList.contains('hidden'));return;}
+ line.quantity=next;renderIssueBatch(!$('saveIssueBatchBtn').classList.contains('hidden'));
+}
+$('issueBatchLines').addEventListener('change',event=>{
+ const input=event.target;if(input.dataset.batchQty)adjustBatchQuantity(input.dataset.batchQty,Number(input.value),true);
+});
 function ean13Checksum(first12){
   const d=String(first12).replace(/\D/g,'').slice(0,12).padStart(12,'0');
   let sum=0;for(let i=0;i<12;i++)sum+=Number(d[i])*(i%2===0?1:3);
