@@ -177,7 +177,30 @@ body{min-height:100vh}
 .role-hidden{display:none!important}
 </style>
 <script src="./session.js"></script>
-</head>
+<style>
+#issue #issueBatchCard{padding:16px;overflow:visible}
+#issue #batchRecipientSlot fieldset{border:0;padding:0;margin:0;min-width:0;display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#issue #batchRecipientSlot .field{margin:0;min-width:0}
+#issue #batchRecipientSlot select{min-height:42px;padding:8px;font-size:14px}
+#issue #batchRecipientSlot label{font-size:13px}
+#issue #addDepartmentBtn,#issue #recipientActions button{font-size:11px;padding:5px;min-height:28px;margin-top:4px}
+#issue .issue-extra{grid-column:1/-1;font-size:12px;text-align:right;margin:6px 0}
+#issue .issue-extra summary{cursor:pointer;color:var(--muted);padding:5px 0}
+#issue #batchSearchSlot #scanView{display:grid;grid-template-columns:1fr auto;gap:8px;border:0;box-shadow:none;padding:10px 0;margin:8px 0;background:transparent;text-align:right}
+#issue #batchSearchSlot #scanView.hidden{display:none!important}
+#issue #batchSearchSlot .issue-scan-heading{display:none}
+#issue #batchSearchSlot .issue-search-field{grid-column:1;grid-row:1;margin:0}
+#issue #batchSearchSlot #issueCameraBtn{grid-column:2;grid-row:1;width:auto;margin:0;padding:8px 12px;min-height:42px}
+#issue #batchSearchSlot #issueSearchResults,#issue #batchSearchSlot #html5qr,#issue #batchSearchSlot #scanError,#issue #batchSearchSlot #resumeIssueBtn{grid-column:1/-1}
+#issue #batchSearchSlot #resumeIssueBtn{font-size:12px;padding:6px;min-height:30px}
+#issue #issueBatchLines .batch-line{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;align-items:center}
+#issue #issueBatchLines .qtybox{margin:0;gap:4px}
+#issue #issueBatchLines .qtybox button{width:32px;height:34px;padding:0}
+#issue #issueBatchLines .qtybox input{width:62px;padding:4px;font-size:15px}
+#issue #issueBatchLines .batch-line>button{grid-column:2;font-size:11px;padding:4px;min-height:24px}
+#issue #issueBatchEstimate{position:sticky;bottom:78px;background:var(--panel,#fff);z-index:3;padding:12px 6px;font-size:16px}
+#issue #reviewIssueBatchBtn{position:sticky;bottom:20px;z-index:4}
+</style></head>
 
 <body>
 <div id="toast" class="toast">تم حفظ العملية</div>
@@ -310,7 +333,7 @@ body{min-height:100vh}
   <div class="bar"><button class="back" type="button" onclick="showScreen('dashboard')" aria-label="العودة للرئيسية"><svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg#chevron-right"></use></svg></button><div class="title">صرف من المخزن</div><svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg#outbound"></use></svg></div>
 
   <section id="issueBatchCard" class="card hidden" aria-labelledby="issueBatchHeading">
-    <h2 id="issueBatchHeading">سند صرف جماعي</h2><div id="batchRecipientSlot"></div>
+    <h2 id="issueBatchHeading">سند صرف جماعي</h2><div id="batchRecipientSlot"></div><div id="batchSearchSlot"></div>
     <p id="issueBatchEmpty" class="muted">اختر الأصناف بالباركود أو بالبحث، ثم راجع السند قبل الصرف.</p>
     <div id="issueBatchLines"></div>
     <div id="issueBatchEstimate" class="row hidden"><span>إجمالي مبلغ الصرف (تقديري)</span><b id="issueBatchTotal" class="yellow">—</b></div>
@@ -321,15 +344,14 @@ body{min-height:100vh}
 
   <div id="scanView" class="card center">
     <button id="startIssueBatchBtn" type="button" class="secondary" onclick="startIssueBatch()">بدء سند صرف جماعي</button>
-    <h2>امسح الباركود</h2>
-    <p class="muted">وجه كاميرا الجهاز على باركود الصنف</p>
+    <h2 class="issue-scan-heading">إضافة أصناف</h2>
     <div id="html5qr" aria-label="معاينة كاميرا الباركود"></div>
-    <p class="muted">حدد الصنف بالباركود أو ابحث عنه بالاسم</p>
-    <button class="primary" onclick="startScanner()"><svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg#scan"></use></svg> تشغيل الكاميرا ومسح الباركود</button><div class="scan-alt">دع الباركود كاملًا داخل الصورة وقرّبه حتى تتضح الخطوط.</div>
-    <div class="field"><label><svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg#search"></use></svg> بحث باسم الصنف</label><input id="issueNameSearch" autocomplete="off" placeholder="مثلاً: ماء لايف" oninput="searchIssueProduct()"></div>
+    
+    <button id="issueCameraBtn" class="primary" onclick="startScanner()"><svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg#scan"></use></svg> مسح</button>
+    <div class="field issue-search-field"><input id="issueNameSearch" autocomplete="off" placeholder="ابحث عن صنف بالاسم أو الباركود" oninput="searchIssueProduct()" aria-label="بحث عن صنف"></div>
     <div id="issueSearchResults" class="product-list"></div>
-    <div class="field"><label>أو أدخل الباركود يدوياً</label><input id="manualBarcode" inputmode="numeric" placeholder="2005346503879"></div>
-    <button class="secondary" onclick="manualLookup()">بحث بالباركود <svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg#search"></use></svg></button>
+    <details class="issue-extra"><summary>إدخال الباركود يدوياً</summary><div class="field"><label>الباركود</label><input id="manualBarcode" inputmode="numeric" placeholder="2005346503879"></div>
+    <button class="secondary" onclick="manualLookup()">بحث بالباركود <svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg#search"></use></svg></button></details>
     <button id="resumeIssueBtn" class="secondary" onclick="resumeDepartmentIssue()">استكمال الصرف السابق عند انقطاع الاتصال</button><div id="scanError" class="error"></div>
   </div>
 
@@ -362,8 +384,8 @@ body{min-height:100vh}
           <button type="button" class="secondary" onclick="manageRecipient('toggle')">تعطيل أو تفعيل الاسم المختار</button>
         </div>
       </div>
-      <div class="field"><label>سبب الصرف</label><select id="reason"><option>استخدام يومي</option><option>طلب قسم</option><option>تالف</option><option>أخرى</option></select></div>
-      <div class="field"><label>ملاحظات</label><textarea id="notes" rows="2"></textarea></div>
+      <details class="issue-extra"><summary>خيارات إضافية — السبب والملاحظات</summary><div class="field"><label>سبب الصرف</label><select id="reason"><option>استخدام يومي</option><option>طلب قسم</option><option>تالف</option><option>أخرى</option></select></div>
+      <div class="field"><label>ملاحظات</label><textarea id="notes" rows="2"></textarea></div></details>
       </fieldset>
       <div id="singleIssueActions">
         <button id="confirmIssueBtn" class="primary" onclick="confirmIssue()">تأكيد الصرف</button>
@@ -1581,7 +1603,7 @@ function showIssuePicker(){
  if(issueSaving)return;
  stopScanner();
  $('itemView').classList.add('hidden');
- if(issueBatch)$('batchRecipientSlot').appendChild($('issueRecipientFields'));
+ if(issueBatch){$('batchRecipientSlot').appendChild($('issueRecipientFields'));$('batchSearchSlot').appendChild($('scanView'));}
  $('scanView').classList.remove('hidden');
  $('scanError').textContent='';
  $('manualBarcode').value='';
@@ -1762,6 +1784,7 @@ async function saveIssueBatch(resume=false){
 function resetIssue(){
  if(issueSaving)return;
  issueBatch=null;
+ $('issueBatchCard').after($('scanView'));
  $('issueFields').prepend($('issueRecipientFields'));
  $('issueRecipientFields').disabled=false;
  $('issueDepartment').value='';refreshRecipients();$('notes').value='';
