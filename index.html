@@ -381,7 +381,7 @@ body{min-height:100vh}
         <div id="recipientActions" class="hidden">
           <button type="button" class="secondary" onclick="manageRecipient('add')">إضافة مستلم</button>
           <button type="button" class="secondary" onclick="manageRecipient('rename')">تعديل الاسم المختار</button>
-          <button type="button" class="secondary" onclick="manageRecipient('toggle')">تعطيل أو تفعيل الاسم المختار</button>
+          <button type="button" class="secondary" style="color:#ff5d5d" onclick="manageRecipient('delete')">حذف الاسم المختار</button><button type="button" class="secondary" onclick="toggleArchivedRecipients()">عرض الأسماء المحذوفة / استعادة</button>
         </div>
       </div>
       <details class="issue-extra"><summary>خيارات إضافية — السبب والملاحظات</summary><div class="field"><label>سبب الصرف</label><select id="reason"><option>استخدام يومي</option><option>طلب قسم</option><option>تالف</option><option>أخرى</option></select></div>
@@ -1409,10 +1409,12 @@ function renderIssueQty(updateInput=true){
 }
 let issueDepartments=[],issueSaving=false;
 const pendingDepartmentIssueKey=actor=>'sumer_department_issue_v1_'+actor;
+let showArchivedRecipients=false;
+function toggleArchivedRecipients(){showArchivedRecipients=!showArchivedRecipients;if(!showArchivedRecipients&&departmentRecipients.some(x=>x.id===$('receiver').value&&!x.active))$('receiver').value='';renderIssueChoices();}
 function renderIssueChoices(){
  for(const [container,selectId,rows] of [['departmentCards','issueDepartment',issueDepartments],['recipientCards','receiver',departmentRecipients]]){
   const box=$(container),sel=$(selectId);box.replaceChildren();
-  for(const x of rows){const b=document.createElement('button');b.type='button';b.textContent=x.name+(x.active===false?' (معطّل)':'');b.setAttribute('aria-pressed',String(sel.value===x.id));b.onclick=()=>{if(issueSaving||pendingIssueBatch())return;sel.value=x.id;if(selectId==='issueDepartment')refreshRecipients();else renderIssueChoices();};box.appendChild(b);}
+  for(const x of rows){if(selectId==='receiver'&&x.active===false&&(!showArchivedRecipients||currentRole!=='admin'))continue;const b=document.createElement('button');b.type='button';b.textContent=x.name+(x.active===false?' (معطّل)':'');b.setAttribute('aria-pressed',String(sel.value===x.id));b.onclick=()=>{if(issueSaving||pendingIssueBatch())return;sel.value=x.id;if(selectId==='issueDepartment')refreshRecipients();else renderIssueChoices();};box.appendChild(b);}
   if(!rows.length){const p=document.createElement('span');p.className='muted';p.textContent=sel.options[0]?.textContent||'لا توجد خيارات';box.appendChild(p);}
  }
 }
@@ -1455,8 +1457,8 @@ async function manageRecipient(action){
  if(action!=='add'&&!selected){alert('اختر اسمًا أولًا.');return;}
  const body={p_department_id:department};
  if(selected&&action!=='add')body.p_id=selected.id;
- if(action==='toggle'){
-  if(!confirm((selected.active?'تعطيل ':'إعادة تفعيل ')+selected.name+'؟'))return;
+ if(action==='delete'||action==='toggle'){
+  if(!confirm((selected.active?'حذف الاسم من قائمة الصرف: ':'استعادة الاسم: ')+selected.name+'؟ ستبقى السجلات السابقة محفوظة.'))return;
   body.p_active=!selected.active;
  }else{
   const name=prompt(action==='add'?'اسم المستلم الجديد':'تعديل اسم المستلم',action==='add'?'':selected.name)?.trim();
@@ -1467,8 +1469,8 @@ async function manageRecipient(action){
  buttons.forEach(button=>button.disabled=true);
  try{
   const rows=await api('rpc/manage_department_recipients',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-  if($('issueDepartment').value===department)await refreshRecipients(body.p_id||rows.find(x=>x.name===body.p_name)?.id);
-  toast('تم حفظ قائمة المستلمين.');
+  if($('issueDepartment').value===department)await refreshRecipients(body.p_active===false?'':(body.p_id||rows.find(x=>x.name===body.p_name)?.id));
+  toast(action==='delete'?(body.p_active?'تم استعادة الاسم':'تم حذف الاسم من قائمة الصرف'):'تم حفظ قائمة المستلمين.');
  }catch(error){
   let detail;
   try{detail=JSON.parse(error.message);}catch{}
