@@ -398,11 +398,17 @@ body{min-height:100vh}
 <main id="receive" class="screen hidden">
   <div class="bar"><button class="back" type="button" onclick="showScreen('dashboard')" aria-label="العودة للرئيسية"><svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg#chevron-right"></use></svg></button><div class="title">دخول البضاعة</div><svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg#inbound"></use></svg></div>
   <div class="card">
-    <div class="field"><label>اسم الصنف *</label><input id="receiveName" placeholder="مثلاً: ماء لايف"></div>
+    <div class="field">
+      <label for="receiveExistingSearch">استلام صنف موجود</label>
+      <input id="receiveExistingSearch" type="search" autocomplete="off" placeholder="ابحث باسم الصنف أو الباركود" oninput="renderReceiptChoices()">
+      <select id="receiveExistingProduct" aria-label="اختر الصنف الموجود" onchange="selectExistingReceiptProduct(this.value)" style="margin-top:8px"><option value="">اختر الصنف من المخزن</option></select>
+      <button class="secondary" type="button" onclick="startNewReceipt()">+ استلام صنف جديد</button>
+    </div>
+    <div class="field"><label for="receiveName">اسم الصنف *</label><input id="receiveName" placeholder="مثلاً: ماء لايف"></div>
     <div class="field"><label>الباركود</label><input id="receiveBarcode" inputmode="numeric" placeholder="اتركه فارغاً للتوليد التلقائي" oninput="clearReceiptMatch();previewReceiveBarcode()" onblur="lookupReceiptBarcode().catch(e=>{$('receiveStatus').textContent=e.message})"></div>
-    <button class="secondary" type="button" onclick="generateReceiveBarcode()"><svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg#refresh"></use></svg> توليد باركود جديد</button>
+    <button id="receiveGenerateBarcode" class="secondary" type="button" onclick="generateReceiveBarcode()"><svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg#refresh"></use></svg> توليد باركود جديد</button>
     <div class="barcode-preview" id="receiveBarcodePreview"><div class="muted">سيظهر الباركود هنا تلقائياً</div></div>
-    <div class="barcode-help">إذا كان الصنف موجوداً استخدم باركوده الحالي. وإذا كان جديداً اترك الحقل فارغاً ليتم توليد باركود EAN-13 تلقائياً.</div>
+    <div class="barcode-help">اختر الصنف الموجود بالأعلى أو أدخل باركوده الحالي. للصنف الجديد فقط، اترك الباركود فارغاً ليتم توليده تلقائياً.</div>
     <div class="field"><label for="receiveUnit">وحدة الصرف والرصيد *</label><select id="receiveUnit" onchange="$('receiveSize').value='';updateReceiptPackaging()"><option>حبة</option><option>كرتون</option><option>غرام</option><option>كيلو</option><option>كيس</option><option>علبة</option><option>لتر</option><option>صندوق</option></select></div>
     <div class="field"><label>الفئة</label><input id="receiveCategory" placeholder="مواد غذائية"></div>
     <div id="receiveModeField" class="field hidden"><label for="receiveMode">طريقة الاستلام</label><select id="receiveMode" onchange="updateReceiptPackaging(true)"><option value="base">بوحدة الصرف</option><option value="package">بالعبوة</option></select></div>
@@ -410,6 +416,14 @@ body{min-height:100vh}
     <div class="field"><label id="receiveQtyLabel" for="receiveQty">الكمية الواردة *</label><input id="receiveQty" type="number" min="0" step="any" inputmode="decimal" oninput="updateReceiptPackaging()"></div>
     <div class="field"><label id="receivePriceLabel" for="receivePrice">سعر الوحدة بالدينار العراقي *</label><input id="receivePrice" type="number" min="0" step="any" inputmode="decimal" oninput="updateReceiptPackaging()"></div>
     <p id="receivePackagePreview" class="muted hidden" aria-live="polite"></p>
+    <div id="receiveBalancePreview" class="card hidden" aria-live="polite">
+      <strong>تحديث رصيد الصنف</strong>
+      <div class="row"><span>الرصيد الحالي</span><b id="receiveOldBalance">—</b></div>
+      <div class="row"><span>الكمية المضافة</span><b id="receiveAddedBalance" class="green">—</b></div>
+      <div class="row"><span>الرصيد المتوقع بعد الاستلام</span><b id="receiveNewBalance" class="green">—</b></div>
+      <div class="row"><span>سعر الوحدة الحالي</span><b id="receiveOldPrice">—</b></div>
+      <div class="muted" id="receiveBalanceHint" style="font-size:12px"></div>
+    </div>
     <div id="receiptPriceCheck" class="receipt-price-check hidden" role="status" aria-live="polite">
       <div id="previousReceiptPrice"></div>
       <div id="receiptPriceBasis" class="muted"></div>
@@ -422,7 +436,7 @@ body{min-height:100vh}
   </div>
   <div id="receiveSuccess" class="hidden success">
     <div class="check"><svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg#check-circle"></use></svg></div><h2>تم إدخال البضاعة</h2>
-    <div class="card"><div class="row"><span>الصنف</span><b id="receivedSummary">—</b></div><div class="row"><span>الكمية</span><b id="receivedQty" class="green">—</b></div><div class="row"><span id="receivedPriceLabel">سعر الوحدة</span><b id="receivedPrice" class="yellow">—</b></div><div class="row"><span>قيمة البضاعة</span><b id="receivedTotal">—</b></div></div>
+    <div class="card"><div class="row"><span>الصنف</span><b id="receivedSummary">—</b></div><div class="row"><span>الكمية</span><b id="receivedQty" class="green">—</b></div><div class="row"><span id="receivedPriceLabel">سعر الوحدة</span><b id="receivedPrice" class="yellow">—</b></div><div class="row"><span>قيمة البضاعة</span><b id="receivedTotal">—</b></div><div class="row"><span>الرصيد بعد الاستلام</span><b id="receivedBalance" class="green">—</b></div></div>
     <div class="barcode-preview" id="receivedBarcodePreview"><div class="muted">الباركود</div></div>
     <div class="barcode-actions"><button onclick="printReceivedBarcode()"><svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg#printer"></use></svg> طباعة</button><button onclick="downloadReceivedBarcode()"><svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg#download"></use></svg> حفظ صورة</button></div>
     <button class="primary" onclick="resetReceive()">+ إدخال بضاعة أخرى</button>
@@ -913,7 +927,7 @@ async function loadAll(){
   if(!supabaseKey)return;
   try{
     await loadWarehouses();await Promise.all([loadProducts(),loadStock(),loadIssues(),loadReceipts(),loadMovements()]);
-    renderDashboard();renderCurrentStockValue();renderInventory();renderNotifications();loadSelectedReport();
+    renderDashboard();renderCurrentStockValue();renderInventory();renderNotifications();loadSelectedReport();renderReceiptChoices();
     $('connectionPanel').classList.add('hidden');
   }catch(e){
     console.error(e);
@@ -1781,15 +1795,86 @@ function previewReceiveBarcode(){
   if(code)renderBarcodeInto('receiveBarcodePreview',code);else $('receiveBarcodePreview').innerHTML='<div class="muted">سيتم توليد باركود تلقائياً عند الحفظ</div>';
 }
 function generateReceiveBarcode(){
+  if(receiptProduct||receiptSelectionBusy||receiptSaving||hasPendingReceipt())return;
   clearReceiptMatch();
   const code=generateEAN13();$('receiveBarcode').value=code;renderBarcodeInto('receiveBarcodePreview',code);toast('تم توليد باركود جديد');
 }
 let receiptMatchedBarcode=null,receiptProduct=null,receiptLastPurchase=null,receiptLookupSequence=0;
+let receiptSelectionBusy=false,receiptBalance=null;
+function hasPendingReceipt(){
+  return !!currentUser?.id&&!!localStorage.getItem(pendingReceiptKey());
+}
+function renderReceiptChoices(){
+  const select=$('receiveExistingProduct');
+  if(!select)return;
+  const query=($('receiveExistingSearch').value||'').trim().toLowerCase();
+  const matches=products.filter(p=>p.active&&(!query||
+    String(p.name||'').toLowerCase().includes(query)||String(p.barcode||'').includes(query)))
+    .sort((a,b)=>String(a.name).localeCompare(String(b.name),'ar'));
+  select.replaceChildren(new Option(matches.length?'اختر الصنف من المخزن ('+num(matches.length)+')':query?'لا يوجد صنف مطابق':'لا توجد أصناف متاحة',''));
+  for(const p of matches){
+    select.add(new Option(p.name+' · '+(p.unit||'وحدة')+' · رصيد '+num(warehouseStock(p.id)?.quantity||0),String(p.id)));
+  }
+  if(receiptProduct)select.value=String(receiptProduct.id);
+  select.disabled=receiptSelectionBusy;
+}
+function startNewReceipt(){
+  if(receiptSaving||receiptSelectionBusy)return;
+  if(hasPendingReceipt()){restorePendingReceipt();return;}
+  resetReceive(true);
+  $('receiveName').focus();
+}
+async function selectExistingReceiptProduct(id){
+  if(!id||receiptSaving||receiptSelectionBusy)return;
+  if(!roleAllowed('receive')){toast('ليس لديك صلاحية الاستلام');return;}
+  if(hasPendingReceipt()){restorePendingReceipt();return;}
+  const p=products.find(item=>String(item.id)===String(id)&&item.active);
+  if(!p?.barcode){$('receiveStatus').textContent='تعذر اختيار الصنف. حدّث المخزون وحاول مرة أخرى.';return;}
+  resetReceive(true);
+  receiptSelectionBusy=true;
+  renderReceiptChoices();
+  const btn=document.querySelector('#receive>.card button[onclick="saveReceipt()"]');
+  if(btn)btn.disabled=true;
+  const actor=currentUser?.id;
+  $('receiveBarcode').value=p.barcode;
+  $('receiveName').value=p.name;
+  $('receiveStatus').textContent='جاري تحميل بيانات الصنف…';
+  previewReceiveBarcode();
+  try{
+    await lookupReceiptBarcode();
+    if(actor!==currentUser?.id)return;
+    if(String(receiptProduct?.id)!==String(p.id))throw Error('تغيّرت بيانات الصنف. حدّث المخزون وأعد اختياره.');
+    $('receiveQty').focus();
+  }catch(error){
+    if(actor===currentUser?.id){resetReceive(true);$('receiveStatus').textContent=error.message||'تعذر تحميل بيانات الصنف.';}
+  }finally{
+    receiptSelectionBusy=false;
+    updateReceiptPackaging();
+    renderReceiptChoices();
+    if(btn)btn.disabled=receiptSaving;
+  }
+}
+function renderReceiptBalance(quantity,pack,unit){
+  const panel=$('receiveBalancePreview');
+  panel.classList.toggle('hidden',!receiptProduct);
+  if(!receiptProduct)return;
+  const current=receiptBalance?.quantity;
+  const added=pack?quantity*pack.size:quantity;
+  const valid=Number.isFinite(added)&&added>0;
+  $('receiveOldBalance').textContent=current==null?'—':num(current)+' '+unit;
+  $('receiveAddedBalance').textContent=valid?'+ '+num(added)+' '+unit:'—';
+  $('receiveNewBalance').textContent=current!=null&&valid?num(current+added)+' '+unit:'—';
+  $('receiveOldPrice').textContent=money(receiptProduct.unit_price)+' / '+unit;
+  $('receiveBalanceHint').textContent=receiptBalance?.loading?'جاري تحديث الرصيد…':
+    receiptBalance?.unavailable?'تعذر تحديث الرصيد؛ المعروض من آخر تحميل.':'تُضاف الكمية الواردة إلى الرصيد، ويُحدّث سعر الوحدة دون تغيير أسعار الاستلامات السابقة.';
+}
 function clearReceiptMatch(){
   receiptMatchedBarcode=null;
   receiptProduct=null;
   receiptLastPurchase=null;
+  receiptBalance=null;
   receiptLookupSequence++;
+  $('receiveExistingProduct').value='';
   $('receiveMode').value='base';
   $('receiveSize').value='';
   updateReceiptPackaging();
@@ -1807,6 +1892,11 @@ function updateReceiptPackaging(useDefaultPrice=false){
   const price=$('receivePrice');
   if(useDefaultPrice&&receiptProduct)price.value=Number(receiptProduct.unit_price)*(packaged?size:1);
   $('receiveUnit').disabled=!!receiptProduct;
+  $('receiveName').readOnly=!!receiptProduct;
+  $('receiveBarcode').readOnly=!!receiptProduct||receiptSelectionBusy;
+  $('receiveCategory').readOnly=!!receiptProduct;
+  $('receiveMin').readOnly=!!receiptProduct;
+  $('receiveGenerateBarcode').disabled=!!receiptProduct||receiptSelectionBusy;
   $('receiveModeField').classList.toggle('hidden',!type);
   mode.querySelector('option[value="package"]').textContent=type?'بال'+type:'بالعبوة';
   $('receiveSizeField').classList.toggle('hidden',!packaged);
@@ -1825,6 +1915,7 @@ function updateReceiptPackaging(useDefaultPrice=false){
   preview.textContent=packaged&&size>0?convertedQty+(price.value!==''?'سعر '+unit+' '+money(Number(price.value)/size)+'.':''):'';
   const pack=packaged&&type?{type,size}:null;
   renderReceiptPriceCheck(unit,price.value,pack);
+  renderReceiptBalance(quantity,pack,unit);
   return pack;
 }
 function compareReceiptPrices(previous,baseUnit,enteredPrice,pack){
@@ -1881,17 +1972,23 @@ async function lookupReceiptBarcode(){
   if(rows.length){
     const p=rows[0];if(p.active===false)throw Error('الصنف معطل. فعّله من إدارة الأصناف قبل الاستلام.');
     receiptProduct=p;receiptMatchedBarcode=code;receiptLastPurchase={loading:true};
+    receiptBalance={quantity:Number(warehouseStock(p.id)?.quantity||0),loading:true};
+    $('receiveExistingSearch').value='';
+    renderReceiptChoices();
     $('receiveName').value=p.name;$('receiveUnit').value=p.unit;$('receiveCategory').value=p.category||'';
     $('receiveMin').value=p.min_stock;
     $('receiveMode').value=p.package_type?'package':'base';
     updateReceiptPackaging(true);
     $('receiveStatus').textContent='صنف موجود: '+p.name+' — ستُضاف الكمية إلى رصيده الحالي.';
-    try{
-      const price=await api('rpc/last_purchase_price_v1',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({p_product_id:p.id})});
-      if(current())receiptLastPurchase={price};
-    }catch(error){
-      if(current())receiptLastPurchase={unavailable:true};
-    }
+    const warehouse=selectedWarehouse?.id;
+    await Promise.all([
+      api('rpc/last_purchase_price_v1',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({p_product_id:p.id})})
+        .then(price=>{if(current())receiptLastPurchase={price};})
+        .catch(()=>{if(current())receiptLastPurchase={unavailable:true};}),
+      (warehouse?api('stock?select=quantity&warehouse_id=eq.'+encodeURIComponent(warehouse)+'&product_id=eq.'+encodeURIComponent(p.id)+'&limit=1'):Promise.reject(Error('no warehouse')))
+        .then(rows=>{if(current())receiptBalance={quantity:Number(rows[0]?.quantity||0)};})
+        .catch(()=>{if(current())receiptBalance={quantity:Number(warehouseStock(p.id)?.quantity||0),unavailable:true};})
+    ]);
     if(current())updateReceiptPackaging();
   }
 }
@@ -1910,7 +2007,10 @@ function restorePendingReceipt(){
     receiptProduct=null;
     receiptMatchedBarcode=null;
     receiptLastPurchase=null;
+    receiptBalance=null;
     receiptLookupSequence++;
+    $('receiveExistingSearch').value='';
+    $('receiveExistingProduct').value='';
     $('receiveMode').value=p.p_package_type?'package':'base';
     $('receiveSize').value=p.p_package_size??'';
     updateReceiptPackaging();
@@ -1919,13 +2019,18 @@ function restorePendingReceipt(){
   }catch(e){$('receiveStatus').textContent='تعذر قراءة العملية المعلقة. لا تعِد إدخالها قبل مراجعة سجل الاستلام.';}
 }
 async function saveReceipt(){
-  if(receiptSaving)return;
+  if(receiptSaving||receiptSelectionBusy)return;
   if(!roleAllowed('receive')){toast('ليس لديك صلاحية الاستلام');return;}
   let hasPending;
   const barcodeAtLookup=$('receiveBarcode').value;
   try{
     hasPending=!!localStorage.getItem(pendingReceiptKey());
-    if(!hasPending)await lookupReceiptBarcode();
+    if(!hasPending){
+      if($('receiveExistingSearch').value.trim()&&(!receiptProduct||$('receiveExistingProduct').value!==String(receiptProduct.id))){
+        $('receiveStatus').textContent='اختر الصنف الموجود من القائمة، أو اضغط استلام صنف جديد.';return;
+      }
+      await lookupReceiptBarcode();
+    }
   }catch(e){$('receiveStatus').textContent=e.message;return;}
   if(receiptSaving)return;
   if(barcodeAtLookup!==$('receiveBarcode').value){
@@ -1989,11 +2094,18 @@ async function saveReceipt(){
     $('receivedQty').textContent=pack?num(quantity)+' '+pack.type+' = '+num(result.base_quantity??quantity*pack.size)+' '+unit:num(quantity)+' '+(result.unit||unit);
     $('receivedPriceLabel').textContent=pack?'سعر '+pack.type:'سعر الوحدة';
     $('receivedPrice').textContent=money(price);$('receivedTotal').textContent=money(quantity*price);
+    $('receivedBalance').textContent=result.remaining!=null?num(result.remaining)+' '+unit:'جاري تحديث الرصيد…';
     $('receiveStatus').textContent='';
     renderBarcodeInto('receivedBarcodePreview',barcode);
     // The existing database trigger queues Telegram once per inserted receipt.
     toast(result.replayed?'تم تأكيد العملية السابقة دون تكرار الكمية':'تم حفظ دخول البضاعة والكمية');
     await loadAll();
+    if(result.remaining==null){
+      try{
+        const rows=await api('stock?select=quantity&warehouse_id=eq.'+encodeURIComponent(request.payload.p_warehouse_id)+'&product_id=eq.'+encodeURIComponent(result.product_id)+'&limit=1');
+        $('receivedBalance').textContent=num(rows[0]?.quantity||0)+' '+unit+' (الرصيد الحالي)';
+      }catch{$('receivedBalance').textContent='تعذر تحديث الرصيد';}
+    }
   }catch(e){
     let code,detail;try{const response=JSON.parse(e.message);code=response.code;detail=response.message;}catch{}
     if(['22023','42501','23503','23502','23505','23514','P0001','40001'].includes(code)){
@@ -2046,7 +2158,8 @@ function downloadReceivedBarcode(){
 function resetReceive(clear=true){
   if(clear){clearReceiptMatch();}
   $('receiveSuccess').classList.add('hidden');document.querySelector('#receive>.card').classList.remove('hidden');$('receiveStatus').textContent='';
-  if(clear){['receiveName','receiveBarcode','receiveCategory','receiveQty','receivePrice','receiveNote'].forEach(id=>$(id).value='');$('receiveMin').value='0';$('receiveUnit').value='حبة';updateReceiptPackaging();previewReceiveBarcode()}
+  if(clear){['receiveExistingSearch','receiveName','receiveBarcode','receiveCategory','receiveQty','receivePrice','receiveNote'].forEach(id=>$(id).value='');$('receiveMin').value='0';$('receiveUnit').value='حبة';updateReceiptPackaging();previewReceiveBarcode()}
+  renderReceiptChoices();
 }
 
 function pad2(n){return String(n).padStart(2,'0')}
