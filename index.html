@@ -150,7 +150,7 @@ body{min-height:100vh}
 .dept-unassigned .dept-section-head{border-right-color:var(--muted);background:var(--panel2)}.dept-unassigned .dept-section-amount{color:var(--muted)}
 @media(max-width:360px){.dept-section-head{padding:14px 12px}.dept-section-title{font-size:19px}.dept-section-amount{font-size:22px}.dept-section-body{padding:12px 8px}.dept-chef-table td{font-size:11px}}
 
-</style>
+#issue .choice-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px;margin:8px 0}#issue .choice-grid button{min-height:48px;white-space:normal;overflow-wrap:anywhere;border:1px solid #8885;border-radius:12px;background:var(--panel,#17191d);color:inherit;padding:10px}#issue .choice-grid button[aria-pressed="true"]{border:2px solid #f28b42;background:#f28b4220}#issue .choice-native{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}#issue .choice-add{display:flex;gap:8px;align-items:center;flex-wrap:wrap}#issue .choice-add input{flex:1;min-width:120px}</style>
 <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 
@@ -376,8 +376,8 @@ body{min-height:100vh}
     </div>
     <div id="issueFields" class="card">
       <fieldset id="issueRecipientFields">
-      <div class="field"><label for="issueDepartment">القسم *</label><select id="issueDepartment" onchange="refreshRecipients()"><option value="">اختر القسم</option></select><button id="addDepartmentBtn" class="secondary hidden" type="button" onclick="addIssueDepartment()">+ إضافة قسم — المدير</button></div>
-      <div class="field"><label for="receiver">المستلم *</label><select id="receiver" disabled><option value="">اختر القسم أولًا</option></select>
+      <div class="field"><label for="issueDepartment">القسم *</label><div id="departmentCards" class="choice-grid" role="group" aria-label="الأقسام"></div><select class="choice-native" tabindex="-1" id="issueDepartment" onchange="refreshRecipients()"><option value="">اختر القسم</option></select><button id="addDepartmentBtn" class="secondary hidden" type="button" onclick="toggleDepartmentForm()">+ إضافة قسم</button><div id="departmentForm" class="choice-add hidden"><input id="newDepartmentName" placeholder="اسم القسم الجديد" aria-label="اسم القسم الجديد"><button type="button" class="primary" onclick="addIssueDepartment()">حفظ</button><button type="button" class="secondary" onclick="toggleDepartmentForm(false)">إلغاء</button></div></div>
+      <div class="field"><label for="receiver">المستلم *</label><div id="recipientCards" class="choice-grid" role="group" aria-label="المستلمون"></div><select class="choice-native" tabindex="-1" id="receiver" disabled><option value="">اختر القسم أولًا</option></select>
         <div id="recipientActions" class="hidden">
           <button type="button" class="secondary" onclick="manageRecipient('add')">إضافة مستلم</button>
           <button type="button" class="secondary" onclick="manageRecipient('rename')">تعديل الاسم المختار</button>
@@ -1409,6 +1409,14 @@ function renderIssueQty(updateInput=true){
 }
 let issueDepartments=[],issueSaving=false;
 const pendingDepartmentIssueKey=actor=>'sumer_department_issue_v1_'+actor;
+function renderIssueChoices(){
+ for(const [container,selectId,rows] of [['departmentCards','issueDepartment',issueDepartments],['recipientCards','receiver',departmentRecipients]]){
+  const box=$(container),sel=$(selectId);box.replaceChildren();
+  for(const x of rows){const b=document.createElement('button');b.type='button';b.textContent=x.name+(x.active===false?' (معطّل)':'');b.setAttribute('aria-pressed',String(sel.value===x.id));b.onclick=()=>{if(issueSaving||pendingIssueBatch())return;sel.value=x.id;if(selectId==='issueDepartment')refreshRecipients();else renderIssueChoices();};box.appendChild(b);}
+  if(!rows.length){const p=document.createElement('span');p.className='muted';p.textContent=sel.options[0]?.textContent||'لا توجد خيارات';box.appendChild(p);}
+ }
+}
+function toggleDepartmentForm(force){const el=$('departmentForm');const open=typeof force==='boolean'?force:el.classList.contains('hidden');el.classList.toggle('hidden',!open);if(open)$('newDepartmentName').focus();else $('newDepartmentName').value='';}
 async function loadIssueDepartments(){
  const rows=await api('rpc/inventory_departments_v1',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
  if(!Array.isArray(rows))throw Error('تعذر قراءة الأقسام');
@@ -1416,7 +1424,7 @@ async function loadIssueDepartments(){
  const old=$('issueDepartment').value;
  $('issueDepartment').innerHTML='<option value="">اختر القسم</option>'+rows.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.name)+'</option>').join('');
  if(rows.some(x=>x.id===old))$('issueDepartment').value=old;
- $('addDepartmentBtn').classList.toggle('hidden',currentRole!=='admin');
+ $('addDepartmentBtn').classList.toggle('hidden',currentRole!=='admin');renderIssueChoices();
 }
 let departmentRecipients=[], recipientRequest=0;
 async function refreshRecipients(selected=''){
@@ -1425,6 +1433,7 @@ async function refreshRecipients(selected=''){
  departmentRecipients=[];select.disabled=true;
  select.innerHTML='<option value="">'+(department?'جاري تحميل الأسماء…':'اختر القسم أولًا')+'</option>';
  $('recipientActions').classList.toggle('hidden',currentRole!=='admin'||!department);
+ renderIssueChoices();
  if(!department)return;
  try{
   const records=await api('rpc/manage_department_recipients',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({p_department_id:department})});
@@ -1433,9 +1442,9 @@ async function refreshRecipients(selected=''){
   select.innerHTML='<option value="">'+(records.length?'اختر المستلم':'لا توجد أسماء في هذا القسم')+'</option>'+
     records.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.name)+(x.active?'':' (معطّل)')+'</option>').join('');
   if(records.some(x=>x.id===selected))select.value=selected;
-  select.disabled=!records.length;
+  select.disabled=!records.length;renderIssueChoices();
  }catch(error){
-  if(generation===recipientRequest)select.innerHTML='<option value="">تعذر تحميل الأسماء. أعد اختيار القسم.</option>';
+  if(generation===recipientRequest){select.innerHTML='<option value="">تعذر تحميل الأسماء. أعد اختيار القسم.</option>';renderIssueChoices();}
  }
 }
 async function manageRecipient(action){
@@ -1469,13 +1478,13 @@ async function manageRecipient(action){
 
 async function addIssueDepartment(){
  if(currentRole!=='admin')return;
- const name=prompt('اسم القسم الجديد:');if(name===null||!name.trim())return;
- const button=$('addDepartmentBtn');button.disabled=true;
+ const name=$('newDepartmentName').value.trim();if(!name)return;
+ const button=$('addDepartmentBtn');button.disabled=true;$('departmentForm').querySelectorAll('button').forEach(b=>b.disabled=true);
  try{
   await api('rpc/inventory_departments_v1',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({p_name:name.trim()})});
   await loadIssueDepartments();const added=issueDepartments.find(x=>x.name===name.trim());if(added){$('issueDepartment').value=added.id;await refreshRecipients();}
-  toast('تمت إضافة القسم');
- }catch(e){alert('تعذر إضافة القسم: '+e.message)}finally{button.disabled=false;}
+  toggleDepartmentForm(false);toast('تمت إضافة القسم');
+ }catch(e){alert('تعذر إضافة القسم: '+e.message)}finally{button.disabled=false;$('departmentForm').querySelectorAll('button').forEach(b=>b.disabled=false);}
 }
 async function confirmIssue(resume=false){
  if(issueSaving)return;
