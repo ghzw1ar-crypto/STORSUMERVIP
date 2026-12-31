@@ -484,13 +484,14 @@ body{min-height:100vh}
         <div class="field"><label for="reportEndDate">إلى تاريخ</label><input id="reportEndDate" type="date" onchange="loadSelectedReport()"></div>
       </div>
     </div>
+    <div class="field"><label for="reportProductFilter">الصنف</label><select id="reportProductFilter" onchange="loadSelectedReport()"><option value="">جميع الأصناف</option></select></div>
     <div id="reportRangeError" class="error" role="status" aria-live="polite"></div>
     <div id="reportStatus" class="muted" role="status" aria-live="polite" style="font-size:12px;margin:8px 0"></div>
     <button class="primary" onclick="loadSelectedReport()">تحديث التقرير <svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg#refresh"></use></svg></button>
   </div>
   <div class="report-card">
     <div class="muted" id="reportTitle">تقرير اليوم</div>
-    <div id="reportIssueValue" class="report-big">0 د.ع</div>
+    <div class="muted">إجمالي قيمة الصرف</div><div id="reportIssueValue" class="report-big">0 د.ع</div>
     <div class="report-grid">
       <div class="mini"><small>الصرف حسب الوحدة</small><b id="reportIssueQty">0</b></div>
       <div class="mini"><small>عمليات الصرف</small><b id="reportIssueCount">0</b></div>
@@ -2523,13 +2524,14 @@ async function loadSelectedReport(){
       fetchReportRows('stock_receipts',from,to,snapshot,isCurrent)
     ]);
     if(!isCurrent()||!allIssues||!allReceipts)return;
-    const periodIssues=allIssues.filter(row=>!isReportAdjustment(row));
-    const returns=allReceipts.filter(row=>row.request_payload?.kind==='issue_return');
-    const receiptsWithoutReturns=allReceipts.filter(row=>row.request_payload?.kind!=='issue_return');
+    const filter=$("reportProductFilter");const selected=filter.value;const choices=new Map();for(const row of [...allIssues,...allReceipts]){if(row.product_id)choices.set(row.product_id,row.product?.name||productById(row.product_id)?.name||row.product_id);}if(selected&&!choices.has(selected))choices.set(selected,productById(selected)?.name||selected);filter.innerHTML='<option value="">جميع الأصناف</option>'+[...choices].sort((a,b)=>a[1].localeCompare(b[1],"ar")).map(([id,name])=>'<option value="'+esc(id)+'">'+esc(name)+'</option>').join("");filter.value=selected;const filteredIssues=allIssues.filter(row=>!selected||row.product_id===selected),filteredReceipts=allReceipts.filter(row=>!selected||row.product_id===selected);
+    const periodIssues=filteredIssues.filter(row=>!isReportAdjustment(row));
+    const returns=filteredReceipts.filter(row=>row.request_payload?.kind==='issue_return');
+    const receiptsWithoutReturns=filteredReceipts.filter(row=>row.request_payload?.kind!=='issue_return');
     const periodReceipts=receiptsWithoutReturns.filter(row=>!isReportAdjustment(row));
-    const decreases=allIssues.filter(isReportAdjustment);
+    const decreases=filteredIssues.filter(isReportAdjustment);
     const increases=receiptsWithoutReturns.filter(isReportAdjustment);
-    const totalMoves=allIssues.length+allReceipts.length;
+    const totalMoves=filteredIssues.length+filteredReceipts.length;
     $('reportStatus').textContent='تم تحميل '+num(totalMoves)+' عملية للفترة المحددة.';
     const issued=reportMeasure(periodIssues),received=reportMeasure(periodReceipts),returned=reportMeasure(returns);
     const netUnits=new Map(received.units);
