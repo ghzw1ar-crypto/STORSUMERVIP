@@ -1054,28 +1054,29 @@ function renderInventory(){
       </div>
       <div class="inv-detail"><span>${status==='archived'?'مؤرشف':status==='out'?'نافد':status==='low'?'مخزون منخفض':'متوفر'} · ${esc(p.category||'بدون فئة')}</span><b>القيمة: ${money(qv*Number(p.unit_price||0))}</b></div>
       ${`<details class="inv-action-menu"><summary aria-label="إجراءات ${esc(p.name)}">⋮ <span>إجراءات</span></summary><div class="product-actions"><button class="secondary" onclick="openProductHistory('${p.id}')">سجل الحركة</button>
-        ${p.active&&roleAllowed('edit')?`<button class="edit-btn" onclick="openEditProduct('${p.id}')"><svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg#edit"></use></svg> تعديل</button>
-        <button class="disable-btn" onclick="disableProduct('${p.id}')"><svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg#archive"></use></svg> أرشفة</button>`:''}
+        ${p.active&&roleAllowed('edit')?`<button class="edit-btn" onclick="openEditProduct('${p.id}')"><svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg#edit"></use></svg> تعديل</button>`:''}
+        ${p.active&&roleAllowed('disable')?`<button class="disable-btn" onclick="disableProduct('${p.id}')"><svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg#archive"></use></svg> أرشفة</button>`:''}
         ${!p.active&&roleAllowed('disable')?`<button class="secondary" onclick="restoreProduct('${p.id}')">استعادة الصنف</button>`:''}
       </div></details>`}
     </div>`;
   }).join('');
 }
 
-let productHistoryGeneration=0,productHistoryRows=[];
+let productHistoryGeneration=0,productHistoryRows=[],productHistoryLoading=false;
 function closeProductHistory(){productHistoryGeneration++;$('productHistoryModal').classList.remove('show');productHistoryRows=[];}
 async function openProductHistory(id){
  const p=productById(id),w=selectedWarehouse;if(!p||!w||!currentUser)return;
  const gen=++productHistoryGeneration,actor=currentUser.id;
- productHistoryRows=[];$('productHistoryTitle').textContent='سجل حركة: '+p.name;$('productHistoryWarehouse').textContent=w.name;$('productHistoryFilter').value='all';$('productHistoryRows').textContent='جاري تحميل الحركات…';$('productHistoryModal').classList.add('show');
+ productHistoryLoading=true;productHistoryRows=[];$('productHistoryTitle').textContent='سجل حركة: '+p.name;$('productHistoryWarehouse').textContent=w.name;$('productHistoryFilter').value='all';$('productHistoryRows').textContent='جاري تحميل الحركات…';$('productHistoryModal').classList.add('show');
  try{
  const query='&product_id=eq.'+encodeURIComponent(id)+'&warehouse_id=eq.'+encodeURIComponent(w.id)+'&order=created_at.desc&limit=500';
  const [out,ins]=await Promise.all([api('stock_issues?select=id,quantity,received_by_name,department_name,created_at,unit_snapshot,unit_price_snapshot,unit_price_exact'+query),api('stock_receipts?select=id,quantity,note,created_at,unit_snapshot,unit_price_snapshot,request_payload'+query)]);
  if(gen!==productHistoryGeneration||currentUser?.id!==actor)return;
- productHistoryRows=[...out.map(x=>({...x,kind:'issue'})),...ins.map(x=>({...x,kind:x.request_payload?.kind==='issue_return'?'return':'receive'}))].sort((a,b)=>new Date(b.created_at)-new Date(a.created_at));renderProductHistory();
- }catch(e){if(gen===productHistoryGeneration)$('productHistoryRows').textContent='تعذر تحميل السجل. أغلق النافذة وحاول مجدداً.';}
+ productHistoryLoading=false;productHistoryRows=[...out.map(x=>({...x,kind:'issue'})),...ins.map(x=>({...x,kind:x.request_payload?.kind==='issue_return'?'return':'receive'}))].sort((a,b)=>new Date(b.created_at)-new Date(a.created_at));renderProductHistory();
+ }catch(e){if(gen===productHistoryGeneration){productHistoryLoading=false;$('productHistoryRows').textContent='تعذر تحميل السجل. أغلق النافذة وحاول مجدداً.';}}
 }
 function renderProductHistory(){
+ if(productHistoryLoading)return;
  const filter=$('productHistoryFilter').value,rows=productHistoryRows.filter(x=>filter==='all'||x.kind===filter);
  $('productHistoryRows').innerHTML='<p class="muted">عرض '+rows.length+' حركة · آخر 500 صرف و500 استلام كحد أقصى</p>'+ (rows.length?rows.map(x=>{
  const label=x.kind==='issue'?'صرف':x.kind==='return'?'مرتجع':'استلام',color=x.kind==='issue'?'#ff5d5d':'#27c96f',price=x.unit_price_exact??x.unit_price_snapshot;
@@ -1454,7 +1455,7 @@ function renderIssueChoices(){
  for(const [container,selectId,rows] of [['departmentCards','issueDepartment',issueDepartments],['recipientCards','receiver',departmentRecipients]]){
   const box=$(container),sel=$(selectId);box.replaceChildren();
   for(const x of rows){if(selectId==='receiver'&&x.active===false&&(!showArchivedRecipients||currentRole!=='admin'))continue;const b=document.createElement('button');b.type='button';b.textContent=x.name+(x.active===false?' (معطّل)':'');b.setAttribute('aria-pressed',String(sel.value===x.id));b.onclick=()=>{if(issueSaving||pendingIssueBatch())return;sel.value=x.id;if(selectId==='issueDepartment')refreshRecipients();else renderIssueChoices();};box.appendChild(b);}
-  if(!rows.length){const p=document.createElement('span');p.className='muted';p.textContent=sel.options[0]?.textContent||'لا توجد خيارات';box.appendChild(p);}
+  if(!box.children.length){const p=document.createElement('span');p.className='muted';p.textContent=rows.length?'لا توجد أسماء فعالة':(sel.options[0]?.textContent||'لا توجد خيارات');box.appendChild(p);}
  }
 }
 function toggleDepartmentForm(force){const el=$('departmentForm');const open=typeof force==='boolean'?force:el.classList.contains('hidden');el.classList.toggle('hidden',!open);if(open)$('newDepartmentName').focus();else $('newDepartmentName').value='';}
@@ -1489,7 +1490,7 @@ async function refreshRecipients(selected=''){
  }
 }
 async function manageRecipient(action){
- if(currentRole!=='admin')return;
+ if(currentRole!=='admin'||issueSaving||pendingIssueBatch())return;
  const department=$('issueDepartment').value;
  if(!department)return;
  const selected=departmentRecipients.find(x=>x.id===$('receiver').value);
@@ -1518,7 +1519,7 @@ async function manageRecipient(action){
 }
 
 async function addIssueDepartment(){
- if(currentRole!=='admin')return;
+ if(currentRole!=='admin'||issueSaving||pendingIssueBatch())return;
  const name=$('newDepartmentName').value.trim();if(!name)return;
  const button=$('addDepartmentBtn');button.disabled=true;$('departmentForm').querySelectorAll('button').forEach(b=>b.disabled=true);
  try{
