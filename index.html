@@ -150,7 +150,7 @@ body{min-height:100vh}
 .dept-unassigned .dept-section-head{border-right-color:var(--muted);background:var(--panel2)}.dept-unassigned .dept-section-amount{color:var(--muted)}
 @media(max-width:360px){.dept-section-head{padding:14px 12px}.dept-section-title{font-size:19px}.dept-section-amount{font-size:22px}.dept-section-body{padding:12px 8px}.dept-chef-table td{font-size:11px}}
 
-#issue .choice-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px;margin:8px 0}#issue .choice-grid button{min-height:48px;white-space:normal;overflow-wrap:anywhere;border:1px solid #8885;border-radius:12px;background:var(--panel,#17191d);color:inherit;padding:10px}#issue .choice-grid button[aria-pressed="true"]{border:2px solid #f28b42;background:#f28b4220}#issue .choice-native{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}#issue .choice-add{display:flex;gap:8px;align-items:center;flex-wrap:wrap}#issue .choice-add input{flex:1;min-width:120px}</style>
+#issue .choice-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px;margin:8px 0}#issue .choice-grid button{min-height:48px;white-space:normal;overflow-wrap:anywhere;border:1px solid #8885;border-radius:12px;background:var(--panel,#17191d);color:inherit;padding:10px}#issue .choice-grid button[aria-pressed="true"]{border:2px solid #f28b42;background:#f28b4220}#issue .choice-native{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}#issue .choice-add{display:flex;gap:8px;align-items:center;flex-wrap:wrap}#issue .choice-add input{flex:1;min-width:120px}#inventory .inv-summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0}#inventory .inv-stat{border:1px solid #8883;border-radius:14px;padding:12px;background:var(--panel,transparent);min-width:0}#inventory .inv-stat strong{display:block;font-size:20px;overflow-wrap:anywhere;margin-top:6px}#inventory .inv-filters{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;margin:10px 0}#inventory .inv-filters button{padding:9px 3px;border:1px solid #8885;border-radius:10px;background:transparent;color:inherit;min-height:44px}#inventory .inv-filters button[aria-pressed=true]{border-color:#f28b42;background:#f28b4220;color:#f28b42}#inventory .inv-options{display:grid;grid-template-columns:1fr 1fr;gap:8px}#inventory .inv-options select{min-width:0;width:100%}#inventory .inventory-card.out{border-inline-start:4px solid #ff5d5d}#inventory .inventory-card.low{border-inline-start:4px solid #f28b42}#inventory .inventory-card.ok{border-inline-start:4px solid #27c96f}#inventory .inv-detail{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;border-top:1px solid #8883;margin-top:8px;padding-top:8px;font-size:12px}</style>
 <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 
@@ -297,7 +297,7 @@ body{min-height:100vh}
 <main id="inventory" class="screen hidden">
   <div class="card"><a id="countSessionsLink" class="primary hidden" href="./inventory-count.html" style="display:block;text-align:center;text-decoration:none"><svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg#checklist"></use></svg> جلسات الجرد الفعلي — المسودات والسجل</a></div>
   <div class="bar"><button class="back" type="button" onclick="showScreen('dashboard')" aria-label="العودة للرئيسية"><svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg#chevron-right"></use></svg></button><div class="title">الأصناف بالمخزن</div><svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg#warehouse"></use></svg></div>
-  <div class="search"><input id="inventorySearch" oninput="renderInventory()" placeholder="ابحث باسم الصنف أو الباركود"></div>
+  <div id="inventorySummary" class="inv-summary"></div><div class="search"><input id="inventorySearch" oninput="renderInventory()" placeholder="ابحث باسم الصنف أو الباركود"></div><div class="inv-filters" role="group" aria-label="حالة المخزون"><button type="button" data-inv-filter="all" onclick="setInventoryFilter('all')">الكل</button><button type="button" data-inv-filter="ok" onclick="setInventoryFilter('ok')">متوفر</button><button type="button" data-inv-filter="low" onclick="setInventoryFilter('low')">قليل</button><button type="button" data-inv-filter="out" onclick="setInventoryFilter('out')">نافد</button></div><div class="inv-options"><select id="inventoryCategory" aria-label="الفئة" onchange="renderInventory()"><option value="">كل الفئات</option></select><select id="inventorySort" aria-label="ترتيب الأصناف" onchange="renderInventory()"><option value="name">الاسم</option><option value="qtyAsc">الكمية: الأقل أولاً</option><option value="qtyDesc">الكمية: الأعلى أولاً</option><option value="priceDesc">السعر: الأعلى أولاً</option><option value="valueDesc">القيمة: الأعلى أولاً</option></select></div><p id="inventoryResultCount" class="muted" aria-live="polite"></p>
   <div id="inventoryList" class="product-list"></div>
 </main>
 
@@ -1025,18 +1025,33 @@ function productCard(p,s){
   const q=Number(s?.quantity||0),min=Number(p.min_stock||0),low=q<=min;
   return `<div class="product ${low?'low':'ok'}"><div><div class="name">${esc(p.name)}${p.active?'':' <small class="muted">· معطّل</small>'}</div><div class="meta">${esc(p.barcode||'بدون باركود')} · ${esc(p.unit||'وحدة')} · ${money(p.unit_price)}</div></div><div class="qty"><strong>${num(q)}</strong><small>${esc(p.unit||'وحدة')}</small>${packageBalance(p,q)}</div></div>`;
 }
+let inventoryFilter='all';
+function setInventoryFilter(value){inventoryFilter=value;renderInventory();}
+function inventoryStatus(p,s){const qty=Number(s?.quantity||0);return qty<=0?'out':qty<=Number(p.min_stock||0)?'low':'ok';}
 function renderInventory(){
   const q=($('inventorySearch')?.value||'').trim().toLowerCase();
   const list=$('inventoryList');if(!list)return;
-  const arr=products.map(p=>({p,s:warehouseStock(p.id)})).filter(({p,s})=> (p.active||Number(s?.quantity||0)!==0) && (!q||String(p.name||'').toLowerCase().includes(q)||String(p.barcode||'').includes(q)));
+  const all=products.map(p=>({p,s:warehouseStock(p.id)})).filter(({p,s})=>p.active||Number(s?.quantity||0)!==0);
+  const active=all.filter(x=>x.p.active);
+  const stats=[['الأصناف الفعالة',active.length,'inherit'],['قيمة المخزون',money(all.reduce((sum,{p,s})=>sum+Number(s?.quantity||0)*Number(p.unit_price||0),0)),'#27c96f'],['أصناف نافدة',active.filter(({p,s})=>inventoryStatus(p,s)==='out').length,'#ff5d5d'],['مخزون منخفض',active.filter(({p,s})=>inventoryStatus(p,s)==='low').length,'#f28b42']];
+  $('inventorySummary').innerHTML=stats.map(([label,value,color])=>`<div class="inv-stat"><span class="muted">${esc(label)}</span><strong style="color:${color}">${esc(String(value))}</strong></div>`).join('');
+  const category=$('inventoryCategory'),old=category.value;
+  const cats=[...new Set(all.map(({p})=>String(p.category||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ar'));
+  category.innerHTML='<option value="">كل الفئات</option>'+cats.map(c=>'<option value="'+esc(c)+'">'+esc(c)+'</option>').join('');if(cats.includes(old))category.value=old;
+  document.querySelectorAll('[data-inv-filter]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.invFilter===inventoryFilter)));
+  const arr=all.filter(({p,s})=>(inventoryFilter==='all'||inventoryStatus(p,s)===inventoryFilter)&&(!category.value||String(p.category||'').trim()===category.value)&&(!q||String(p.name||'').toLowerCase().includes(q)||String(p.barcode||'').includes(q)));
+  const sort=$('inventorySort').value,qty=x=>Number(x.s?.quantity||0),price=x=>Number(x.p.unit_price||0);
+  arr.sort((a,b)=>(sort==='qtyAsc'?qty(a)-qty(b):sort==='qtyDesc'?qty(b)-qty(a):sort==='priceDesc'?price(b)-price(a):sort==='valueDesc'?qty(b)*price(b)-qty(a)*price(a):0)||String(a.p.name).localeCompare(String(b.p.name),'ar'));
+  $('inventoryResultCount').textContent='عرض '+arr.length+' من '+all.length+' صنف';
   if(!arr.length){list.innerHTML='<div class="empty">لا توجد نتائج.</div>';return}
   list.innerHTML=arr.map(({p,s})=>{
-    const qv=Number(s?.quantity||0),min=Number(p.min_stock||0),low=qv<=min;
-    return `<div class="inventory-card ${low?'low':'ok'}">
+    const qv=Number(s?.quantity||0),status=inventoryStatus(p,s);
+    return `<div class="inventory-card ${status}">
       <div class="product" style="border:0;padding:0;background:transparent">
         <div><div class="name">${esc(p.name)}${p.active?'':' <small class="muted">· معطّل</small>'}</div><div class="meta">${esc(p.barcode||'بدون باركود')} · ${esc(p.unit||'وحدة')} · ${money(p.unit_price)}</div></div>
         <div class="qty"><strong>${num(qv)}</strong><small>${esc(p.unit||'وحدة')}</small>${packageBalance(p,qv)}</div>
       </div>
+      <div class="inv-detail"><span>${status==='out'?'نافد':status==='low'?'مخزون منخفض':'متوفر'} · ${esc(p.category||'بدون فئة')}</span><b>القيمة: ${money(qv*Number(p.unit_price||0))}</b></div>
       ${p.active&&roleAllowed('edit')?`<div class="product-actions">
         <button class="edit-btn" onclick="openEditProduct('${p.id}')"><svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg#edit"></use></svg> تعديل</button>
         <button class="disable-btn" onclick="disableProduct('${p.id}')"><svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg#archive"></use></svg> تعطيل</button>
