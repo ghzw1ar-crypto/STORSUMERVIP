@@ -334,7 +334,7 @@ body{min-height:100vh}
   <div class="bar"><button class="back" type="button" onclick="showScreen('dashboard')" aria-label="العودة للرئيسية"><svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg#chevron-right"></use></svg></button><div class="title">صرف من المخزن</div><svg class="ui-icon" width="24" height="24" aria-hidden="true" focusable="false"><use href="./icons/ui.svg#outbound"></use></svg></div>
 
   <section id="issueBatchCard" class="card hidden" aria-labelledby="issueBatchHeading">
-    <h2 id="issueBatchHeading">سند صرف جماعي</h2><div id="batchRecipientSlot"></div><div id="batchSearchSlot"></div>
+    <h2 id="issueBatchHeading">سند صرف جماعي</h2><details style="margin:10px 0"><summary onclick="renderPreviousIssueTemplates()" style="cursor:pointer">استخدام صرف سابق</summary><select id="previousIssueTemplate" aria-label="قالب صرف سابق"></select><button type="button" class="secondary" onclick="reusePreviousIssueTemplate()">تحميل الأصناف للمراجعة</button><small class="muted">قوالب حسب اليوم والقسم والمستلم من آخر 500 حركة.</small></details><div id="batchRecipientSlot"></div><div id="batchSearchSlot"></div>
     <p id="issueBatchEmpty" class="muted">اختر الأصناف بالباركود أو بالبحث، ثم راجع السند قبل الصرف.</p>
     <div id="issueBatchLines"></div>
     <div id="issueBatchEstimate" class="row hidden"><span>إجمالي مبلغ الصرف (تقديري)</span><b id="issueBatchTotal" class="yellow">—</b></div>
@@ -1693,6 +1693,45 @@ function pendingIssueBatch(){
  if(!issueBatch||!currentUser?.id)return false;
  try{return JSON.parse(localStorage.getItem(pendingDepartmentIssueKey(currentUser.id))||'null')?.kind==='batch';}
  catch{return false;}
+}
+let previousIssueTemplates=[];
+function renderPreviousIssueTemplates(){
+ const groups=new Map();
+ if(!issueBatch)return;
+ for(const x of issues){
+ if(String(x.warehouse_id)!==String(issueBatch.warehouseId))continue;
+ const day=new Date(x.created_at).toLocaleDateString('en-CA',{timeZone:'Asia/Baghdad'});
+ const key=JSON.stringify([day,x.department_name||'',x.received_by_name||'']);
+ if(!groups.has(key))groups.set(key,{day,department:x.department_name,recipient:x.received_by_name,rows:[]});
+ groups.get(key).rows.push(x);
+ }
+ previousIssueTemplates=[...groups.values()];
+ $('previousIssueTemplate').innerHTML='<option value="">اختر يوم الصرف والقسم</option>'+previousIssueTemplates.map((g,i)=>'<option value="'+i+'">'+esc(g.day+' — '+(g.department||'بدون قسم')+' — '+(g.recipient||'بدون مستلم'))+'</option>').join('');
+}
+async function reusePreviousIssueTemplate(){
+ if(issueSaving||pendingIssueBatch()||!issueBatch||String(selectedWarehouse?.id)!==String(issueBatch.warehouseId))return;
+ const value=$('previousIssueTemplate').value;if(value==='')return;
+ const g=previousIssueTemplates[Number(value)];if(!g)return;
+ const draft=issueBatch, lines=new Map();let skipped=0, reduced=0;
+ for(const x of g.rows){
+ const p=productById(x.product_id), available=Number(warehouseStock(x.product_id)?.quantity||0), q=Number(x.quantity);
+ if(!p?.active||available<=0||!Number.isFinite(q)||q<=0||(x.unit_snapshot&&x.unit_snapshot!==p.unit)){skipped++;continue;}
+ if(!lines.has(p.id)&&lines.size>=50){skipped++;continue;}
+ const wanted=(lines.get(p.id)?.quantity||0)+q;
+ let quantity=Math.min(wanted,available);if(issueUsesWholeUnits(p))quantity=Math.floor(quantity);
+ if(quantity<=0){skipped++;continue;}if(quantity<wanted)reduced++;
+ lines.set(p.id,{id:p.id,name:p.name,unit:p.unit,quantity,price:Number(p.unit_price||0)});
+ }
+ if(!lines.size){alert('لا توجد أصناف متاحة من هذا القالب.');return;}
+ if(!confirm('تحميل '+lines.size+' صنف للمراجعة؟'+(draft.lines.size?' سيتم استبدال المسودة الحالية.':'')+(skipped||reduced?' تم تجاوز '+skipped+' حركة وتخفيض '+reduced+' كمية حسب الرصيد.':'')))return;
+ draft.lines=lines;
+ const dep=issueDepartments.find(d=>d.name===g.department);
+ $('issueDepartment').value=dep?.id||'';
+ await refreshRecipients();
+ if(issueBatch!==draft||issueSaving||pendingIssueBatch())return;
+ const recipient=departmentRecipients.find(r=>r.active&&r.name===g.recipient);
+ $('receiver').value=recipient?.id||'';renderIssueChoices();showIssuePicker();
+ $('issueBatchStatus').textContent='تم تحميل القالب للمراجعة فقط. راجع المستلم والكميات قبل التأكيد.';
 }
 function renderIssueBatch(review){
  const pending=pendingIssueBatch();
